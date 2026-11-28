@@ -1,0 +1,30 @@
+appId: com.community.gofoot-save-editor
+productName: GoFoot Save Editor
+directories:
+  buildResources: build
+  output: release
+files:
+  - out/**/*
+  - package.json
+extraResources:
+  - from: build/icon.ico
+    to: icon.ico
+fileAssociations:
+  - ext: gfsqlite
+    name: GoFoot Save File
+    description: Arquivo de save do GoFoot
+    role: Editor
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true

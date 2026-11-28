@@ -1,0 +1,74 @@
+@import "tailwindcss";
+
+/* Night-tone surfaces from DESIGN.md (Pitch Night / Stand Shadow / Panel Slate). */
+@theme {
+  --color-pitch-night: #0b1015;
+  --color-stand-shadow: #0e141b;
+  --color-panel-slate: #111820;
+  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    accent-color: var(--color-emerald-500);
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--color-pitch-night);
+    color: var(--color-slate-200);
+  }
+
+  ::placeholder {
+    color: var(--color-slate-400);
+    opacity: 1;
+  }
+
+  /* Keyboard focus: one visible ring for every control. */
+  :focus-visible {
+    outline: 2px solid var(--color-emerald-400);
+    outline-offset: 2px;
+  }
+
+  /* Text fields and selects: green 2px edge (1px border + 1px outline) on any focus. */
+  input:not([type='checkbox'], [type='radio'], [type='range'], [type='file']):focus,
+  select:focus,
+  textarea:focus {
+    border-color: var(--color-emerald-500);
+    outline: 1px solid var(--color-emerald-500);
+    outline-offset: 0;
+  }
+
+  .font-mono-num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .animate-spin {
+      animation-duration: 2.5s;
+    }
+  }
+}
+
+/* Scrollbars in the booth palette */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: var(--color-stand-shadow);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-slate-800);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-slate-700);
+}
