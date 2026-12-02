@@ -1,8 +1,8 @@
-import { POSITION_MAP } from '../core/constants';
+import { POSITION_MAP, normalizePosition } from '../core/constants';
 
 /** Badge colors by position group (GK / DEF / MID / FWD). */
 export function posBadgeClass(code: string): string {
-  const grp = POSITION_MAP[code]?.group;
+  const grp = POSITION_MAP[normalizePosition(code)]?.group;
   if (grp === 'GK') return 'bg-amber-500/15 text-amber-300 border-amber-500/30';
   if (grp === 'DEF') return 'bg-sky-500/15 text-sky-300 border-sky-500/30';
   if (grp === 'MID') return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';

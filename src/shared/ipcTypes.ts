@@ -6,6 +6,7 @@ import type {
   JuniorDetail,
   LocalSaveEntry,
   PlayerDetail,
+  SalarySystem,
   SaveInfo,
   UpdateResult,
 } from '../core/types.js';
@@ -28,7 +29,7 @@ export interface GofootDesktopBridge {
   getPathForFile(file: File): string;
   consumePendingOpen(): Promise<IpcResult<LocalSaveEntry | null>>;
   onExternalSaveOpened(cb: (entry: LocalSaveEntry) => void): () => void;
-  getOverview(saveKey: string): Promise<IpcResult<{ info: SaveInfo; clubs: ClubSummary[] }>>;
+  getOverview(saveKey: string): Promise<IpcResult<{ info: SaveInfo; clubs: ClubSummary[]; salarySystem: SalarySystem }>>;
   exportSaveAs(saveKey: string): Promise<IpcResult<{ savedPath: string } | null>>;
   createBackup(saveKey: string): Promise<IpcResult<{ ok: boolean; backupPath: string }>>;
   getClub(

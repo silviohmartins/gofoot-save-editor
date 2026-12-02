@@ -1,11 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { Sparkles, Calculator } from 'lucide-react';
-import type { PlayerDetail } from '../../core/types';
+import { Sparkles, Calculator, Bandage } from 'lucide-react';
+import type { PlayerDetail, SalarySystem } from '../../core/types';
 import {
   POSITIONS,
   FEET,
   SIDES,
   calculatePlayerOverall,
+  formatSidedPosition,
+  isFlankPosition,
+  resolvePlayerSide,
   type DisplayCurrency,
 } from '../../core/constants';
 import { replaceYear, yearOf } from '../../core/dates';
@@ -19,6 +22,7 @@ import { inputClass, ratingColor } from '../ui';
 interface Props {
   player: PlayerDetail | null;
   currency: DisplayCurrency;
+  salarySystem: SalarySystem;
   onDirtyChange?: (dirty: boolean) => void;
   onClose: () => void;
   onSave: (playerId: string, patch: Partial<PlayerDetail>) => Promise<void>;
@@ -36,7 +40,8 @@ type AttrKey =
   | 'POS'
   | 'AER'
   | 'SAI'
-  | 'fase';
+  | 'fase'
+  | 'energia';
 
 const OUTFIELD_ATTRS: Array<{ key: AttrKey; label: string }> = [
   { key: 'OVER', label: 'Overall (OVER)' },
@@ -47,6 +52,7 @@ const OUTFIELD_ATTRS: Array<{ key: AttrKey; label: string }> = [
   { key: 'FIS', label: 'Físico (FIS)' },
   { key: 'MEN', label: 'Mentalidade (MEN)' },
   { key: 'fase', label: 'Fase / Moral (0-100)' },
+  { key: 'energia', label: 'Energia (0-100)' },
 ];
 
 const GOALKEEPER_ATTRS: Array<{ key: AttrKey; label: string }> = [
@@ -58,9 +64,10 @@ const GOALKEEPER_ATTRS: Array<{ key: AttrKey; label: string }> = [
   { key: 'SAI', label: 'Saída de Bola (SAI)' },
   { key: 'MEN', label: 'Mentalidade (MEN)' },
   { key: 'fase', label: 'Fase / Moral (0-100)' },
+  { key: 'energia', label: 'Energia (0-100)' },
 ];
 
-export function PlayerEditDrawer({ player, currency, onDirtyChange, onClose, onSave }: Props) {
+export function PlayerEditDrawer({ player, currency, salarySystem, onDirtyChange, onClose, onSave }: Props) {
   const [form, setForm] = useState<PlayerDetail | null>(player);
   const [saving, setSaving] = useState(false);
 
@@ -96,11 +103,12 @@ export function PlayerEditDrawer({ player, currency, onDirtyChange, onClose, onS
       if (!prev) return prev;
       const wasGk = prev.posicao === 'G';
       const nowGk = nextPos === 'G';
-      if (wasGk === nowGk) return { ...prev, posicao: nextPos };
+      const nextSide = isFlankPosition(nextPos) ? resolvePlayerSide(nextPos, prev.lado, prev.pe) : '';
+      if (wasGk === nowGk) return { ...prev, posicao: nextPos, lado: nextSide };
       const base = prev.OVER;
       return nowGk
-        ? { ...prev, posicao: nextPos, REF: base, POS: base, AER: base, SAI: base }
-        : { ...prev, posicao: nextPos, ATA: base, TEC: base, DEF: base, FIS: base };
+        ? { ...prev, posicao: nextPos, lado: nextSide, REF: base, POS: base, AER: base, SAI: base }
+        : { ...prev, posicao: nextPos, lado: nextSide, ATA: base, TEC: base, DEF: base, FIS: base };
     });
   };
 
@@ -118,6 +126,7 @@ export function PlayerEditDrawer({ player, currency, onDirtyChange, onClose, onS
           SAI: val,
           MEN: val,
           fase: 100,
+          energia: 100,
         };
       }
       return {
@@ -130,6 +139,7 @@ export function PlayerEditDrawer({ player, currency, onDirtyChange, onClose, onS
         FIS: val,
         MEN: val,
         fase: 100,
+        energia: 100,
       };
     });
   };
@@ -155,12 +165,14 @@ export function PlayerEditDrawer({ player, currency, onDirtyChange, onClose, onS
     }
   };
 
+  const isFlank = isFlankPosition(form.posicao);
+
   return (
     <Drawer
       title={form.nome}
       subtitle={
         <>
-          {form.posicao} · {form.idade} anos · ID: <code className="text-slate-400">{form.id}</code>
+          {formatSidedPosition(form.posicao, form.lado)} · {form.idade} anos · ID: <code className="text-slate-400">{form.id}</code>
         </>
       }
       dirty={dirty}
@@ -213,10 +225,13 @@ export function PlayerEditDrawer({ player, currency, onDirtyChange, onClose, onS
             <span className="block text-xs text-slate-400 mb-1">Lado / Camisa</span>
             <div className="flex gap-2">
               <select
-                value={form.lado}
+                disabled={!isFlank}
+                value={isFlank ? form.lado : ''}
                 onChange={(e) => setField('lado', e.target.value)}
-                className="flex-1 px-2.5 py-2 rounded-lg bg-pitch-night border border-slate-700/80 text-sm"
+                title={isFlank ? 'Lado em campo (Lateral / Ponta)' : 'No GoFoot 0.5.0 apenas Laterais e Pontas possuem lado'}
+                className="flex-1 px-2.5 py-2 rounded-lg bg-pitch-night border border-slate-700/80 text-sm disabled:opacity-50"
               >
+                {!isFlank && <option value="">— (N/A)</option>}
                 {SIDES.map((s) => (
                   <option key={s.code} value={s.code}>
                     {s.label}
@@ -236,6 +251,29 @@ export function PlayerEditDrawer({ player, currency, onDirtyChange, onClose, onS
             </div>
           </label>
         </div>
+
+        {form.lesionado && (
+          <div className="flex items-center justify-between gap-2 text-xs text-rose-200 bg-rose-500/10 border border-rose-500/25 rounded-lg px-3 py-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Bandage className="w-4 h-4 text-rose-400 shrink-0" />
+              <span className="truncate">
+                <strong>{form.injury_name || 'Lesionado'}</strong>
+                {form.injury_days_remaining > 0 ? ` · ${form.injury_days_remaining} dia(s) restante(s)` : ''}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                setForm((prev) =>
+                  prev ? { ...prev, lesionado: false, injury_days_remaining: 0, energia: 100 } : prev
+                )
+              }
+              className="px-2.5 py-1 rounded bg-rose-500/20 hover:bg-rose-500/30 text-rose-100 font-medium cursor-pointer shrink-0"
+            >
+              Curar lesão
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Attributes */}
@@ -260,8 +298,9 @@ export function PlayerEditDrawer({ player, currency, onDirtyChange, onClose, onS
         <div className="space-y-2.5">
           {attrList.map(({ key, label }) => {
             const val = form[key];
-            const min = key === 'fase' ? 0 : 1;
-            const max = key === 'fase' ? 100 : 99;
+            const isPercent = key === 'fase' || key === 'energia';
+            const min = isPercent ? 0 : 1;
+            const max = isPercent ? 100 : 99;
             return (
               <div key={key} className="flex items-center gap-3">
                 <span className="w-44 text-xs text-slate-300 shrink-0">{label}</span>
@@ -309,7 +348,9 @@ export function PlayerEditDrawer({ player, currency, onDirtyChange, onClose, onS
         <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">Contrato & Finanças</div>
         <div className="grid grid-cols-2 gap-3">
           <label className="block">
-            <span className="block text-xs text-slate-400 mb-1">Salário ({currency})</span>
+            <span className="block text-xs text-slate-400 mb-1">
+              Salário / {salarySystem === 'monthly' ? 'mês' : 'semana'} ({currency})
+            </span>
             <MoneyInput
               min={0}
               euroValue={form.salario}

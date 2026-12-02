@@ -14,9 +14,16 @@ import {
   dictDelete,
   type GVariant,
 } from '../core/godotVariant.js';
-import { GOALKEEPER_ATTR_KEYS, OUTFIELD_ATTR_KEYS } from '../core/constants.js';
+import {
+  GOALKEEPER_ATTR_KEYS,
+  OUTFIELD_ATTR_KEYS,
+  isFlankPosition,
+  normalizePosition,
+  resolvePlayerSide,
+} from '../core/constants.js';
 import {
   STADIUM_SLOTS,
+  calculateEffectivePitchWear,
   calculateInstalledSeats,
   calculateSlotSeats,
   initialPitchLevel,
@@ -32,6 +39,7 @@ import {
 import { replaceYear, yearOf } from '../core/dates.js';
 import type {
   SaveInfo,
+  SalarySystem,
   LocalSaveEntry,
   ClubSummary,
   ClubDetail,
@@ -46,8 +54,8 @@ import type {
 const EXPECTED_APP_ID = 1195791190; // "GFSV"
 const COMPRESSION_THRESHOLD = 256;
 
-/** Keys the editor may create when absent from the save (e.g. a player with no traits yet). */
-const CREATABLE_KEYS = new Set(['caracteristicas']);
+/** Keys the editor may create when absent from the save (e.g. a player with no traits/energy yet or a junior with no momentum yet). */
+const CREATABLE_KEYS = new Set(['caracteristicas', 'energia', 'momento']);
 
 /**
  * Applies a validated patch onto a dictionary variant. Only keys that already exist in
@@ -461,12 +469,44 @@ function writeEncodedItem(db: DatabaseSync, section: string, itemKey: string, va
   }
 }
 
-export function getSaveOverview(saveKey: string): { info: SaveInfo; clubs: ClubSummary[] } {
+function readSectionValue(db: DatabaseSync, section: string): unknown {
+  const row = db
+    .prepare("SELECT raw_size, codec, payload FROM save_items WHERE section = ? AND item_key = '' LIMIT 1;")
+    .get(section) as { raw_size: number; codec: number; payload: Uint8Array } | undefined;
+  if (!row) return undefined;
+  return toPlainJS(decodeVariant(decompressPayload(row.payload, row.codec, row.raw_size)));
+}
+
+function readSalarySystem(db: DatabaseSync): SalarySystem {
+  const raw = readSectionValue(db, 'salary_system');
+  if (typeof raw === 'string' && raw.trim().toLowerCase() === 'monthly') return 'monthly';
+  return 'weekly';
+}
+
+function readHumanTeamIds(db: DatabaseSync, primaryTeamId: string): Set<string> {
+  const ids = new Set<string>();
+  if (primaryTeamId) ids.add(primaryTeamId);
+  const raw = readSectionValue(db, 'human_team_ids');
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === 'string' && item.trim()) ids.add(item);
+    }
+  }
+  return ids;
+}
+
+export function getSaveOverview(saveKey: string): {
+  info: SaveInfo;
+  clubs: ClubSummary[];
+  salarySystem: SalarySystem;
+} {
   const { fullPath } = resolveSavePath(saveKey);
   const db = openDb(fullPath, true);
   try {
     validateSaveDb(db);
     const info = readSaveInfo(db);
+    const salarySystem = readSalarySystem(db);
+    const humanTeamIds = readHumanTeamIds(db, info.teamId);
 
     const playerCounts = new Map<string, number>();
     for (const r of db
@@ -506,16 +546,18 @@ export function getSaveOverview(saveKey: string): { info: SaveInfo; clubs: ClubS
         elo: Number(data.elo ?? 0),
         playerCount: playerCounts.get(id) ?? 0,
         juniorCount: juniorCounts.get(id) ?? 0,
-        isHumanTeam: id === info.teamId,
+        isHumanTeam: humanTeamIds.has(id),
       });
     }
 
     clubs.sort((a, b) => {
       if (a.isHumanTeam !== b.isHumanTeam) return a.isHumanTeam ? -1 : 1;
+      if (a.id === info.teamId) return -1;
+      if (b.id === info.teamId) return 1;
       return a.nome.localeCompare(b.nome, 'pt-BR');
     });
 
-    return { info, clubs };
+    return { info, clubs, salarySystem };
   } finally {
     db.close();
   }
@@ -529,6 +571,7 @@ export function getClubData(
   const db = openDb(fullPath, true);
   try {
     validateSaveDb(db);
+    const info = readSaveInfo(db);
     const teamItem = readDecodedItem(db, 'teams', teamId);
     if (!teamItem) throw new NotFoundError(`Clube não encontrado: ${teamId}`);
     const d = teamItem.plain;
@@ -537,6 +580,13 @@ export function getClubData(
     const gram = (est.gramado as Record<string, unknown>) ?? {};
     const acad = (d.academia as Record<string, unknown>) ?? {};
     const reputacao = Number(d.reputacao ?? 0);
+    const pitchLevel = Number(gram.nivel ?? initialPitchLevel(reputacao));
+    const effectiveWear = calculateEffectivePitchWear(
+      Number(gram.desgaste ?? 0),
+      pitchLevel,
+      typeof gram.desgaste_data === 'string' ? gram.desgaste_data : undefined,
+      info.gameDate
+    );
 
     const rawSlots = Array.isArray(est.slots) ? (est.slots as Array<Record<string, unknown>>) : [];
     const slots: ClubStadiumSlot[] = rawSlots.map((s, idx) => ({
@@ -596,8 +646,8 @@ export function getClubData(
         slots,
         activeWorkSlots,
         gramado: {
-          nivel: Number(gram.nivel ?? initialPitchLevel(reputacao)),
-          desgaste: Number(gram.desgaste ?? 0),
+          nivel: pitchLevel,
+          desgaste: effectiveWear,
           ...(gram.padrao !== undefined ? { padrao: Number(gram.padrao) } : {}),
         },
       },
@@ -609,7 +659,7 @@ export function getClubData(
     };
 
     // Fallback for players without contract data: the current season year of the save
-    const seasonYear = yearOf(readSaveInfo(db).gameDate) ?? new Date().getFullYear();
+    const seasonYear = yearOf(info.gameDate) ?? new Date().getFullYear();
     const players = readTeamItems(db, 'teams/jogadores', teamId).map(({ itemKey, plain }) =>
       mapPlayer(plain, itemKey, teamId, seasonYear)
     );
@@ -652,7 +702,8 @@ function setFloatKey(dict: GVariant, key: string, value: number): void {
 function applyStadiumPatch(
   teamVariant: GVariant,
   teamPlain: Record<string, unknown>,
-  estPatch: NonNullable<ClubPatch['estadio']>
+  estPatch: NonNullable<ClubPatch['estadio']>,
+  gameDate: string
 ): string[] {
   const estadio = dictGet(teamVariant, 'estadio');
   if (!estadio || estadio.type !== 'dict') return ['estadio'];
@@ -723,6 +774,12 @@ function applyStadiumPatch(
     }
     if (gramado.desgaste !== undefined) {
       setFloatKey(pitchDict, 'desgaste', gramado.desgaste);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(gameDate)) {
+        dictSet(pitchDict, 'desgaste_data', gameDate, { createMissing: true });
+      }
+      if (gramado.desgaste === 0) {
+        dictDelete(pitchDict, 'chuva_jogos');
+      }
     }
     if (gramado.padrao !== undefined) {
       dictSet(pitchDict, 'padrao', gramado.padrao, { createMissing: true });
@@ -769,7 +826,7 @@ export function updateClub(
     };
     const ignoredFields = applyPatch(v, editable);
     if (patch.estadio !== undefined) {
-      ignoredFields.push(...applyStadiumPatch(v, item.plain, patch.estadio));
+      ignoredFields.push(...applyStadiumPatch(v, item.plain, patch.estadio, info.gameDate));
     }
     if (patch.academia !== undefined) {
       applyAcademyPatch(v, patch.academia);
@@ -790,10 +847,10 @@ export function updateClub(
   });
 }
 
-/** `numero` is handled separately by {@link applyShirtNumber}. */
+/** `numero`, `lado`, `lesionado` and `injury_days_remaining` are handled explicitly in `updatePlayer`. */
 const PLAYER_FIELDS: Array<keyof PlayerDetail> = [
-  'nome', 'idade', 'nacionalidade', 'posicao', 'lado', 'pe',
-  'OVER', 'TAL', 'ATA', 'TEC', 'DEF', 'FIS', 'MEN', 'REF', 'POS', 'AER', 'SAI', 'fase',
+  'nome', 'idade', 'nacionalidade', 'posicao', 'pe',
+  'OVER', 'TAL', 'ATA', 'TEC', 'DEF', 'FIS', 'MEN', 'REF', 'POS', 'AER', 'SAI', 'fase', 'energia',
   'salario', 'valor', 'fimContrato', 'contract_start', 'contract_end', 'caracteristicas',
 ];
 
@@ -827,8 +884,8 @@ function shirtNumberOf(p: Record<string, unknown>): number {
 }
 
 /**
- * Writes the shirt number to every key the save already has (`shirt_number` and/or the
- * legacy `numero`), refusing numbers already used by a teammate. Returns ignored fields.
+ * Writes the shirt number to `shirt_number` (creating it if absent, e.g. academy graduates)
+ * and keeps legacy `numero` in sync when present, refusing numbers already used by a teammate.
  */
 function applyShirtNumber(
   db: DatabaseSync,
@@ -837,10 +894,6 @@ function applyShirtNumber(
   playerId: string,
   numero: number
 ): string[] {
-  const hasShirt = dictHas(v, 'shirt_number');
-  const hasLegacy = dictHas(v, 'numero');
-  if (!hasShirt && !hasLegacy) return ['numero'];
-
   const row = db
     .prepare("SELECT parent FROM save_items WHERE section = 'teams/jogadores' AND item_key = ?;")
     .get(playerId) as { parent: string | null } | undefined;
@@ -856,15 +909,51 @@ function applyShirtNumber(
     }
   }
 
-  if (hasShirt) setIfPresent(v, 'shirt_number', numero);
-  if (hasLegacy) setIfPresent(v, 'numero', numero);
+  dictSet(v, 'shirt_number', numero, { createMissing: true });
+  if (dictHas(v, 'numero')) setIfPresent(v, 'numero', numero);
   return [];
 }
 
-/** Marks a new overall as the baseline so the game does not show a spurious delta. */
+/**
+ * Marks a new overall as the baseline so the game does not show a spurious delta
+ * and keeps `player_development.counters[10]` (`StartOverall`) synchronized.
+ */
 function resetOverallBaseline(v: GVariant, over: number): void {
-  setIfPresent(v, 'overall_anterior', Math.trunc(over));
+  const rounded = Math.trunc(over);
+  setIfPresent(v, 'overall_anterior', rounded);
   setIfPresent(v, 'OVER_delta', 0);
+  const dev = dictGet(v, 'player_development');
+  const counters = dev?.type === 'dict' ? dictGet(dev, 'counters') : undefined;
+  if (counters?.type === 'packed_float64' && counters.value.length > 10) {
+    counters.value[10] = rounded;
+  } else if (counters?.type === 'array' && counters.items.length > 10) {
+    counters.items[10] = { type: 'float', value: rounded, is64: true };
+  }
+}
+
+/** Clears expired-contract lock flags when a player's contract end is moved into the future. */
+function clearExpiredContractFlagsIfActive(v: GVariant, contractEnd: string | undefined, gameDate: string): void {
+  if (
+    !contractEnd ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(contractEnd) ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(gameDate) ||
+    contractEnd <= gameDate
+  ) {
+    return;
+  }
+  setIfPresent(v, 'contract_unavailable', false);
+  setIfPresent(v, 'contract_attention', false);
+  setIfPresent(v, 'contract_renewal_checked', false);
+  dictDelete(v, 'contract_market_date');
+}
+
+/** Exact port of `PlayerInjuryService.AdvanceRecovery` completion + clears energy recovery block. */
+function clearPlayerInjury(v: GVariant): void {
+  setIfPresent(v, 'lesionado', false);
+  setIfPresent(v, 'injury_days_remaining', 0);
+  setIfPresent(v, 'injury_name', '');
+  setIfPresent(v, 'injury_tip', '');
+  dictDelete(v, 'energy_recovery_blocked_until');
 }
 
 export function updatePlayer(
@@ -873,6 +962,7 @@ export function updatePlayer(
   patch: Partial<PlayerDetail>
 ): { backupPath: string | null; ignoredFields: string[] } {
   return writeSave(saveKey, (db) => {
+    const info = readSaveInfo(db);
     const item = readDecodedItem(db, 'teams/jogadores', playerId);
     if (!item) throw new NotFoundError(`Jogador não encontrado: ${playerId}`);
 
@@ -880,8 +970,11 @@ export function updatePlayer(
 
     // When switching between goalkeeper ("G") and outfield, swap the 4 position-specific attribute keys
     // just like GoFoot's EditorPlayerOps.SetPosition.
-    const prevIsGk = String(item.plain.posicao ?? '') === 'G';
-    const nextIsGk = patch.posicao !== undefined ? patch.posicao === 'G' : prevIsGk;
+    const rawPrevPos = String(item.plain.posicao ?? 'M');
+    const prevNormPos = normalizePosition(rawPrevPos);
+    const nextNormPos = patch.posicao !== undefined ? normalizePosition(patch.posicao) : prevNormPos;
+    const prevIsGk = prevNormPos === 'G';
+    const nextIsGk = nextNormPos === 'G';
     if (prevIsGk !== nextIsGk) {
       const oldKeys = prevIsGk ? GOALKEEPER_ATTR_KEYS : OUTFIELD_ATTR_KEYS;
       const newKeys = nextIsGk ? GOALKEEPER_ATTR_KEYS : OUTFIELD_ATTR_KEYS;
@@ -901,8 +994,39 @@ export function updatePlayer(
       ignoredFields.push(...applyShirtNumber(db, v, item.plain, playerId, patch.numero));
     }
 
+    // Enforce GoFoot 0.5.0 PlayerData.EnsureSide: only L/P carry `lado`; non-flank positions delete `lado`.
+    if (patch.posicao !== undefined || patch.lado !== undefined) {
+      if (patch.posicao === undefined && rawPrevPos !== nextNormPos) {
+        setIfPresent(v, 'posicao', nextNormPos);
+      }
+      if (isFlankPosition(nextNormPos)) {
+        const nextPe = patch.pe ?? String(item.plain.pe ?? 'D');
+        const nextSide = resolvePlayerSide(
+          nextNormPos,
+          patch.lado !== undefined
+            ? patch.lado
+            : typeof item.plain.lado === 'string'
+              ? item.plain.lado
+              : undefined,
+          nextPe
+        );
+        dictSet(v, 'lado', nextSide, { createMissing: true });
+      } else {
+        dictDelete(v, 'lado');
+      }
+    }
+
+    if (patch.lesionado === false || patch.injury_days_remaining === 0) {
+      clearPlayerInjury(v);
+    } else if (patch.injury_days_remaining !== undefined && patch.injury_days_remaining > 0) {
+      dictSet(v, 'injury_days_remaining', patch.injury_days_remaining, { createMissing: true });
+      dictSet(v, 'lesionado', true, { createMissing: true });
+    } else if (patch.lesionado === true) {
+      dictSet(v, 'lesionado', true, { createMissing: true });
+    }
+
     // Keep fimContrato and contract_end consistent when only one of them changed.
-    // Note: in Gofoot 0.4.x many players (e.g. academy graduates) only store contract_end without fimContrato.
+    // Note: in GoFoot 0.4.x–0.5.x many players (e.g. academy graduates) only store contract_end without fimContrato.
     if (patch.fimContrato !== undefined && patch.contract_end === undefined) {
       setContractYear(v, item.plain, patch.fimContrato);
     } else if (patch.contract_end !== undefined && patch.fimContrato === undefined) {
@@ -912,6 +1036,11 @@ export function updatePlayer(
     if (dictHas(v, 'contract_end')) {
       const fimIdx = ignoredFields.indexOf('fimContrato');
       if (fimIdx !== -1) ignoredFields.splice(fimIdx, 1);
+    }
+    if (patch.fimContrato !== undefined || patch.contract_end !== undefined) {
+      const endVar = dictGet(v, 'contract_end');
+      const nextEnd = endVar?.type === 'string' ? endVar.value : undefined;
+      clearExpiredContractFlagsIfActive(v, nextEnd, info.gameDate);
     }
 
     logIgnored('Jogador', playerId, ignoredFields);
@@ -930,6 +1059,7 @@ export function batchUpdatePlayers(
   amount: number
 ): { updatedCount: number; backupPath: string | null } {
   return writeSave(saveKey, (db) => {
+    const info = readSaveInfo(db);
     const rows = db
       .prepare("SELECT item_key, raw_size, codec, payload FROM save_items WHERE section = 'teams/jogadores' AND parent = ?;")
       .all(teamId) as Array<{ item_key: string; raw_size: number; codec: number; payload: Uint8Array }>;
@@ -945,12 +1075,16 @@ export function batchUpdatePlayers(
 
       if (action === 'heal_form') {
         setIfPresent(v, 'fase', Math.min(100, Math.max(0, Math.round(amount))));
+      } else if (action === 'heal_squad') {
+        dictSet(v, 'energia', Math.min(100, Math.max(0, Math.round(amount))), { createMissing: true });
+        clearPlayerInjury(v);
       } else if (action === 'boost_overall') {
         const clamp = (n: number) => Math.min(99, Math.max(1, Math.round(n + amount)));
         const newOver = clamp(Number(plain.OVER ?? 50));
         setIfPresent(v, 'OVER', newOver);
         resetOverallBaseline(v, newOver);
-        const attrKeys = plain.posicao === 'G' ? GOALKEEPER_ATTR_KEYS : OUTFIELD_ATTR_KEYS;
+        const isGk = normalizePosition(String(plain.posicao ?? 'M')) === 'G';
+        const attrKeys = isGk ? GOALKEEPER_ATTR_KEYS : OUTFIELD_ATTR_KEYS;
         for (const attr of attrKeys) {
           if (typeof plain[attr] === 'number') setIfPresent(v, attr, clamp(plain[attr] as number));
         }
@@ -964,6 +1098,9 @@ export function batchUpdatePlayers(
               : null;
         if (currentYear === null) continue;
         setContractYear(v, plain, currentYear + Math.round(amount));
+        const endVar = dictGet(v, 'contract_end');
+        const nextEnd = endVar?.type === 'string' ? endVar.value : undefined;
+        clearExpiredContractFlagsIfActive(v, nextEnd, info.gameDate);
       } else {
         throw new BadRequestError(`Ação em massa desconhecida: ${String(action)}`);
       }
@@ -1019,15 +1156,19 @@ function mapTraits(value: unknown): PlayerTrait[] {
 
 function mapPlayer(p: Record<string, unknown>, itemKey: string, teamId: string, seasonYear: number): PlayerDetail {
   const contractEnd = String(p.contract_end ?? '');
+  const rawPos = String(p.posicao ?? 'M');
+  const posicao = normalizePosition(rawPos);
+  const pe = String(p.pe ?? 'D');
+  const lado = resolvePlayerSide(rawPos, typeof p.lado === 'string' ? p.lado : undefined, pe);
   return {
     id: String(p.id ?? itemKey),
     team_id: String(p.team_id ?? teamId),
     nome: String(p.nome ?? ''),
     idade: Number(p.idade ?? 20),
     nacionalidade: String(p.nacionalidade ?? 'br'),
-    posicao: String(p.posicao ?? 'M'),
-    lado: String(p.lado ?? 'D'),
-    pe: String(p.pe ?? 'D'),
+    posicao,
+    lado,
+    pe,
     numero: shirtNumberOf(p),
     OVER: Number(p.OVER ?? 50),
     TAL: Number(p.TAL ?? 50),
@@ -1041,11 +1182,16 @@ function mapPlayer(p: Record<string, unknown>, itemKey: string, teamId: string, 
     AER: Number(p.AER ?? 50),
     SAI: Number(p.SAI ?? 50),
     fase: Number(p.fase ?? 50),
+    energia: Number(p.energia ?? 100),
+    lesionado: Boolean(p.lesionado ?? false),
+    injury_name: String(p.injury_name ?? ''),
+    injury_days_remaining: Number(p.injury_days_remaining ?? 0),
     salario: Number(p.salario ?? 0),
     valor: Number(p.valor ?? 0),
     fimContrato: Number(p.fimContrato ?? yearOf(contractEnd) ?? seasonYear),
     contract_start: String(p.contract_start ?? ''),
     contract_end: contractEnd,
+    contract_unavailable: Boolean(p.contract_unavailable ?? false),
     caracteristicas: mapTraits(p.caracteristicas),
   };
 }

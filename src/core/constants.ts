@@ -12,6 +12,71 @@ export const POSITION_MAP: Record<string, (typeof POSITIONS)[number]> = Object.f
   POSITIONS.map((p) => [p.code, p])
 );
 
+const POSITION_CODES = new Set(POSITIONS.map((p) => p.code));
+
+/** Exact port of `PlayerData.NormalizePosition`. Maps sided (`LE`/`LD`/`PE`/`PD`) and legacy codes to base codes. */
+export function normalizePosition(pos: string | undefined): string {
+  if (!pos || !pos.trim()) return 'M';
+  const upper = pos.trim().toUpperCase();
+  switch (upper) {
+    case 'GOL':
+    case 'GOLEIRO':
+      return 'G';
+    case 'ZAG':
+      return 'Z';
+    case 'LE':
+    case 'LD':
+      return 'L';
+    case 'VOL':
+      return 'V';
+    case 'MEI':
+    case 'ME':
+      return 'M';
+    case 'PD':
+    case 'PE':
+      return 'P';
+    case 'ATA':
+    case 'A':
+      return 'CA';
+    default:
+      return POSITION_CODES.has(upper) ? upper : 'M';
+  }
+}
+
+/** Only Laterais (`L`) and Pontas (`P`) carry an explicit field side (`lado`) in GoFoot 0.5.0. */
+export function isFlankPosition(pos: string | undefined): boolean {
+  const base = normalizePosition(pos);
+  return base === 'L' || base === 'P';
+}
+
+/** Exact port of `PlayerData.GetSide(raw, side, foot)`. Returns `''` for non-flank positions. */
+export function resolvePlayerSide(
+  rawPos: string | undefined,
+  lado: string | undefined,
+  pe: string | undefined
+): '' | 'D' | 'E' {
+  const raw = (rawPos ?? '').trim().toUpperCase();
+  const base = normalizePosition(raw);
+  if (base !== 'L' && base !== 'P') return '';
+  if (raw === 'LE' || raw === 'PE') return 'E';
+  if (raw === 'LD' || raw === 'PD') return 'D';
+  const s = (lado ?? '').trim().toUpperCase();
+  if (s === 'E' || s === 'D') return s;
+  const f = (pe ?? '').trim().toUpperCase();
+  if (base === 'L') return f === 'E' ? 'E' : 'D';
+  return f === 'E' ? 'D' : 'E';
+}
+
+/** Exact port of `PlayerData.ToSidedPosition`. Returns `LD`/`LE`/`PD`/`PE` for flanks, else base code. */
+export function formatSidedPosition(pos: string | undefined, lado?: string): string {
+  const base = normalizePosition(pos);
+  const s = (lado ?? '').trim().toUpperCase();
+  if ((base === 'L' || base === 'P') && (s === 'D' || s === 'E')) {
+    return `${base}${s}`;
+  }
+  return base;
+}
+
 export const FEET: Array<{ code: string; label: string }> = [
   { code: 'D', label: 'Direito' },
   { code: 'E', label: 'Esquerdo' },
@@ -43,7 +108,7 @@ export function calculatePlayerOverall(
   posicao: string,
   attrs: Record<string, number>
 ): number {
-  const weights = POSITION_OVERALL_WEIGHTS[posicao] ?? POSITION_OVERALL_WEIGHTS.M;
+  const weights = POSITION_OVERALL_WEIGHTS[normalizePosition(posicao)] ?? POSITION_OVERALL_WEIGHTS.M;
   let sum = 0;
   for (const [k, w] of weights) {
     sum += w * (attrs[k] ?? 50);

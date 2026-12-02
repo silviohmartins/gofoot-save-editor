@@ -127,7 +127,9 @@ export type ClubPatch = Partial<Omit<ClubDetail, 'financeiro' | 'estadio' | 'aca
   academia?: Partial<ClubAcademy>;
 };
 
-export type BatchAction = 'heal_form' | 'boost_overall' | 'extend_contracts';
+export type SalarySystem = 'weekly' | 'monthly';
+
+export type BatchAction = 'heal_form' | 'heal_squad' | 'boost_overall' | 'extend_contracts';
 
 export interface UpdateResult {
   ok: boolean;
@@ -163,11 +165,16 @@ export interface PlayerDetail {
   AER: number;
   SAI: number;
   fase: number;
+  energia: number;
+  lesionado: boolean;
+  injury_name: string;
+  injury_days_remaining: number;
   salario: number;
   valor: number;
   fimContrato: number;
   contract_start: string;
   contract_end: string;
+  contract_unavailable: boolean;
   caracteristicas: PlayerTrait[];
 }
 

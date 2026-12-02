@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { Search, ArrowUp, ArrowDown, ArrowUpDown, Zap, HeartPulse, CalendarPlus, Pencil } from 'lucide-react';
-import type { PlayerDetail } from '../../core/types';
-import { POSITIONS, formatMoney, type DisplayCurrency } from '../../core/constants';
+import { Search, ArrowUp, ArrowDown, ArrowUpDown, Zap, HeartPulse, CalendarPlus, Pencil, Bandage } from 'lucide-react';
+import type { BatchAction, PlayerDetail, SalarySystem } from '../../core/types';
+import { POSITIONS, formatMoney, formatSidedPosition, type DisplayCurrency } from '../../core/constants';
 import { PlayerEditDrawer } from './PlayerEditDrawer';
 import { ConfirmDialog } from './ConfirmDialog';
 import { posBadgeClass, ratingBadgeClass } from '../ui';
@@ -9,9 +9,10 @@ import { posBadgeClass, ratingBadgeClass } from '../ui';
 interface Props {
   players: PlayerDetail[];
   currency: DisplayCurrency;
+  salarySystem: SalarySystem;
   onDrawerDirtyChange?: (dirty: boolean) => void;
   onUpdatePlayer: (playerId: string, patch: Partial<PlayerDetail>) => Promise<void>;
-  onBatchAction: (action: 'heal_form' | 'boost_overall' | 'extend_contracts', amount: number) => Promise<void>;
+  onBatchAction: (action: BatchAction, amount: number) => Promise<void>;
 }
 
 type SortKey = 'OVER' | 'TAL' | 'idade' | 'salario' | 'valor' | 'fimContrato' | 'fase' | 'nome';
@@ -49,7 +50,7 @@ function SortHeader({ k, label, align = 'center', cur, asc, onSort }: SortHeader
   );
 }
 
-export function PlayersTab({ players, currency, onDrawerDirtyChange, onUpdatePlayer, onBatchAction }: Props) {
+export function PlayersTab({ players, currency, salarySystem, onDrawerDirtyChange, onUpdatePlayer, onBatchAction }: Props) {
   const [search, setSearch] = useState('');
   const [posFilter, setPosFilter] = useState<string>('ALL');
   const [sortKey, setSortKey] = useState<SortKey>('OVER');
@@ -57,7 +58,7 @@ export function PlayersTab({ players, currency, onDrawerDirtyChange, onUpdatePla
   const [editing, setEditing] = useState<PlayerDetail | null>(null);
   const [batchBusy, setBatchBusy] = useState(false);
   const [pendingBatch, setPendingBatch] = useState<{
-    action: 'heal_form' | 'boost_overall' | 'extend_contracts';
+    action: BatchAction;
     amount: number;
     description: string;
   } | null>(null);
@@ -89,12 +90,13 @@ export function PlayersTab({ players, currency, onDrawerDirtyChange, onUpdatePla
       });
   }, [players, search, posFilter, sortKey, sortAsc]);
 
-  const requestBatch = (action: 'heal_form' | 'boost_overall' | 'extend_contracts', amount: number) => {
-    const descriptions = {
+  const requestBatch = (action: BatchAction, amount: number) => {
+    const descriptions: Record<BatchAction, string> = {
       heal_form: `definir a Fase de todos os ${players.length} jogadores para ${amount}`,
+      heal_squad: `curar todas as lesões e restaurar a Energia de todos os ${players.length} jogadores para ${amount}%`,
       boost_overall: `somar ${amount} ao OVER e aos atributos de todos os ${players.length} jogadores`,
       extend_contracts: `estender em ${amount} ano(s) o contrato de todos os ${players.length} jogadores`,
-    } as const;
+    };
     setPendingBatch({
       action,
       amount,
@@ -176,6 +178,15 @@ export function PlayersTab({ players, currency, onDrawerDirtyChange, onUpdatePla
           </button>
           <button
             disabled={batchBusy}
+            onClick={() => requestBatch('heal_squad', 100)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/25 transition cursor-pointer disabled:opacity-50"
+            title="Cura lesões e restaura Energia para 100% em todo o elenco"
+          >
+            <Bandage className="w-3.5 h-3.5" />
+            Curar &amp; Energia
+          </button>
+          <button
+            disabled={batchBusy}
             onClick={() => requestBatch('boost_overall', 3)}
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/25 transition cursor-pointer disabled:opacity-50"
             title="Aumenta +3 em OVER e atributos de todo o elenco"
@@ -222,7 +233,14 @@ export function PlayersTab({ players, currency, onDrawerDirtyChange, onUpdatePla
               )}
               <th className="py-3 px-2 text-center">MEN</th>
               <SortHeader cur={sortKey} asc={sortAsc} onSort={toggleSort} k="fase" label="Fase" />
-              <SortHeader cur={sortKey} asc={sortAsc} onSort={toggleSort} k="salario" label="Salário" align="right" />
+              <SortHeader
+                cur={sortKey}
+                asc={sortAsc}
+                onSort={toggleSort}
+                k="salario"
+                label={salarySystem === 'monthly' ? 'Sal./Mês' : 'Sal./Sem'}
+                align="right"
+              />
               <SortHeader cur={sortKey} asc={sortAsc} onSort={toggleSort} k="valor" label="Valor" align="right" />
               <SortHeader cur={sortKey} asc={sortAsc} onSort={toggleSort} k="fimContrato" label="Contr." />
               <th className="py-3 px-3 w-10">
@@ -243,23 +261,41 @@ export function PlayersTab({ players, currency, onDrawerDirtyChange, onUpdatePla
                       p.posicao
                     )}`}
                   >
-                    {p.posicao}
+                    {formatSidedPosition(p.posicao, p.lado)}
                   </span>
                 </td>
                 <td className="py-2.5 px-3">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setEditing(p);
-                    }}
-                    aria-label={`Editar ${p.nome}`}
-                    className="block text-left font-medium text-slate-100 group-hover:text-emerald-300 transition cursor-pointer rounded-sm"
-                  >
-                    {p.nome}
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setEditing(p);
+                      }}
+                      aria-label={`Editar ${p.nome}`}
+                      className="block text-left font-medium text-slate-100 group-hover:text-emerald-300 transition cursor-pointer rounded-sm"
+                    >
+                      {p.nome}
+                    </button>
+                    {p.lesionado && (
+                      <span
+                        title={p.injury_name ? `${p.injury_name} (${p.injury_days_remaining}d)` : 'Lesionado'}
+                        className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-rose-500/15 text-rose-300 border border-rose-500/30"
+                      >
+                        DM {p.injury_days_remaining > 0 ? `${p.injury_days_remaining}d` : ''}
+                      </span>
+                    )}
+                    {p.contract_unavailable && (
+                      <span
+                        title="Contrato expirado (indisponível até renovar)"
+                        className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30"
+                      >
+                        Expirado
+                      </span>
+                    )}
+                  </div>
                   <div className="text-[11px] text-slate-400">
-                    #{p.numero} · Pé {p.pe} · {p.nacionalidade.toUpperCase()}
+                    {p.numero > 0 ? `#${p.numero}` : '#—'} · Pé {p.pe} · En. {p.energia}% · {p.nacionalidade.toUpperCase()}
                   </div>
                 </td>
                 <td className="py-2.5 px-2 text-center font-mono-num text-slate-300">{p.idade}</td>
@@ -308,6 +344,7 @@ export function PlayersTab({ players, currency, onDrawerDirtyChange, onUpdatePla
       <PlayerEditDrawer
         player={editing}
         currency={currency}
+        salarySystem={salarySystem}
         onDirtyChange={onDrawerDirtyChange}
         onClose={() => setEditing(null)}
         onSave={onUpdatePlayer}

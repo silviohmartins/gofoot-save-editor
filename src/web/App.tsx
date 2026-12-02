@@ -16,6 +16,7 @@ import type { DisplayCurrency } from '../core/constants';
 import type {
   LocalSaveEntry,
   SaveInfo,
+  SalarySystem,
   ClubSummary,
   ClubDetail,
   ClubPatch,
@@ -53,6 +54,7 @@ export function App() {
 
   const [activeSave, setActiveSave] = useState<LocalSaveEntry | null>(null);
   const [info, setInfo] = useState<SaveInfo | null>(null);
+  const [salarySystem, setSalarySystem] = useState<SalarySystem>('weekly');
   const [clubs, setClubs] = useState<ClubSummary[]>([]);
   const [selectedTeamId, setSelectedTeamId] = useState<string>('');
   const [clubSearch, setClubSearch] = useState('');
@@ -150,6 +152,7 @@ export function App() {
         const overview = await api.getOverview(entry.id);
         setActiveSave(entry);
         setInfo(overview.info);
+        setSalarySystem(overview.salarySystem);
         setClubs(overview.clubs);
         setSelectedTeamId(overview.info.teamId || overview.clubs[0]?.id || '');
         setTab('club');
@@ -197,6 +200,7 @@ export function App() {
       try {
         const overview = await api.getOverview(saveKey);
         setInfo(overview.info);
+        setSalarySystem(overview.salarySystem);
         setClubs(overview.clubs);
       } catch (e) {
         reportError(e);
@@ -531,6 +535,7 @@ export function App() {
               <PlayersTab
                 players={players}
                 currency={displayCurrency}
+                salarySystem={salarySystem}
                 onDrawerDirtyChange={setDrawerDirty}
                 onUpdatePlayer={guarded(async (playerId: string, patch: Partial<PlayerDetail>) => {
                   const res = await api.updatePlayer(activeSave.id, playerId, patch);

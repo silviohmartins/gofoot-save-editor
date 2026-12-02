@@ -3,6 +3,7 @@ import {
   STADIUM_LEVEL_TOTALS,
   STADIUM_SLOTS,
   academyLevelFromXp,
+  calculateEffectivePitchWear,
   calculateInstalledSeats,
   calculateSlotSeats,
   initialPitchLevel,
@@ -36,6 +37,19 @@ describe('pitch and academy helpers', () => {
     expect(initialPitchLevel(45)).toBe(2);
     expect(initialPitchLevel(60)).toBe(3);
     expect(initialPitchLevel(70)).toBe(4);
+  });
+
+  it('decays pitch wear exponentially between desgaste_data and gameDate', () => {
+    expect(calculateEffectivePitchWear(0.5, 4, '2027-04-04', '2027-04-04')).toBeCloseTo(0.5, 6);
+    expect(calculateEffectivePitchWear(0.5, 4, '2027-04-04', '2027-04-18')).toBeCloseTo(
+      0.5 * Math.exp(-0.03 * 14),
+      6
+    );
+    expect(calculateEffectivePitchWear(0.5, 1, '2027-04-04', '2027-04-14')).toBeCloseTo(
+      0.5 * Math.exp(-0.015 * 10),
+      6
+    );
+    expect(calculateEffectivePitchWear(0.5, 4, undefined, '2027-04-18')).toBeCloseTo(0.5, 6);
   });
 
   it('computes academy level from XP thresholds', () => {

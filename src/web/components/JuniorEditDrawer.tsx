@@ -24,7 +24,7 @@ const POTENTIAL_FIELDS = [
 ] as const;
 
 const MONEY_FIELDS = [
-  ['salario', 'Salário'],
+  ['salario', 'Salário / mês'],
   ['valorEstimado', 'Valor Est.'],
   ['multa_rescisoria', 'Multa'],
 ] as const;

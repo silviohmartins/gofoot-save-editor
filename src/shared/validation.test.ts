@@ -20,6 +20,12 @@ describe('validatePlayerPatch', () => {
     expect(validatePlayerPatch({ caracteristicas: [{ id: 'Fin', nivel: 3 }] })).toEqual({
       caracteristicas: [{ id: 'Fin', nivel: 3 }],
     });
+    expect(validatePlayerPatch({ lado: '', energia: 100, lesionado: false, injury_days_remaining: 0 })).toEqual({
+      lado: '',
+      energia: 100,
+      lesionado: false,
+      injury_days_remaining: 0,
+    });
   });
 
   it.each([
@@ -119,6 +125,7 @@ describe('validateClubPatch', () => {
 describe('validateBatchRequest', () => {
   it('accepts known actions within limits', () => {
     expect(validateBatchRequest({ action: 'boost_overall', amount: 3 })).toEqual({ action: 'boost_overall', amount: 3 });
+    expect(validateBatchRequest({ action: 'heal_squad', amount: 100 })).toEqual({ action: 'heal_squad', amount: 100 });
   });
 
   it('rejects unknown actions and out of range amounts', () => {

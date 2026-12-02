@@ -94,6 +94,7 @@ const MONEY_MAX = 1e15;
 const positionCodes = POSITIONS.map((p) => p.code);
 const footCodes = FEET.map((f) => f.code);
 const sideCodes = SIDES.map((s) => s.code);
+const playerSideCodes = [...sideCodes, ''];
 const attribute = int(1, 99);
 const money = int(0, MONEY_MAX);
 
@@ -120,7 +121,7 @@ const playerRules = object({
   idade: int(14, 50),
   nacionalidade: str(2, 8),
   posicao: oneOf(positionCodes),
-  lado: oneOf(sideCodes),
+  lado: oneOf(playerSideCodes),
   pe: oneOf(footCodes),
   numero: int(1, 99),
   OVER: attribute,
@@ -135,6 +136,9 @@ const playerRules = object({
   AER: attribute,
   SAI: attribute,
   fase: int(0, 100),
+  energia: int(0, 100),
+  lesionado: bool,
+  injury_days_remaining: int(0, 1000),
   salario: money,
   valor: money,
   fimContrato: int(2000, 2100),
@@ -233,6 +237,7 @@ export function validateClubPatch(body: unknown): ClubPatch {
 
 const BATCH_LIMITS: Record<BatchAction, [number, number]> = {
   heal_form: [0, 100],
+  heal_squad: [0, 100],
   boost_overall: [-20, 20],
   extend_contracts: [1, 10],
 };

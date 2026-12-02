@@ -131,6 +131,44 @@ export function initialPitchLevel(reputation: number): number {
   return 1;
 }
 
+/** Exact port of `PitchService.Recovery` daily exponential decay rates by pitch level (1–4). */
+export const PITCH_RECOVERY_RATES: readonly number[] = [0, 0.015, 0.02, 0.025, 0.03] as const;
+
+const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function parseIsoDateUtcMs(dateStr: string | undefined): number | null {
+  if (!dateStr) return null;
+  const m = ISO_DATE_RE.exec(dateStr.trim());
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const ms = Date.UTC(year, month - 1, day);
+  const d = new Date(ms);
+  if (d.getUTCFullYear() !== year || d.getUTCMonth() !== month - 1 || d.getUTCDate() !== day) {
+    return null;
+  }
+  return ms;
+}
+
+/**
+ * Exact port of `PitchService.Wear`: decays stored `desgaste` from `desgaste_data` to `gameDate`.
+ */
+export function calculateEffectivePitchWear(
+  rawWear: number,
+  level: number,
+  desgasteDate?: string,
+  gameDate?: string
+): number {
+  if (!Number.isFinite(rawWear) || rawWear <= 0) return 0;
+  const clampedLevel = Math.min(4, Math.max(1, Math.trunc(level)));
+  const fromMs = parseIsoDateUtcMs(desgasteDate);
+  const toMs = parseIsoDateUtcMs(gameDate);
+  const days = fromMs !== null && toMs !== null ? Math.max(0, Math.round((toMs - fromMs) / 86_400_000)) : 0;
+  const decayed = rawWear * Math.exp(-PITCH_RECOVERY_RATES[clampedLevel] * days);
+  return Math.min(1, Math.max(0, decayed));
+}
+
 export const ACADEMY_LEVEL_XP: readonly number[] = [0, 100, 280, 560, 950] as const;
 
 export const ACADEMY_AREAS: ReadonlyArray<{

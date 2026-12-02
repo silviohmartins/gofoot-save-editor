@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
-import { encodeVariant, fromPlainJS } from '../core/godotVariant.js';
+import { decodeVariant, encodeVariant, fromPlainJS, toPlainJS } from '../core/godotVariant.js';
 import { BadRequestError, toDomainError } from '../shared/errors.js';
 import { clearExternalRegistry, isAllowedRevealPath } from './fileRegistry.js';
 import {
@@ -15,6 +16,7 @@ import {
   listLocalSaves,
   registerExternalSave,
   updateClub,
+  updateJunior,
   updatePlayer,
 } from './saveRepository.js';
 import { STADIUM_SLOTS, calculateSlotSeats } from '../core/stadium.js';
@@ -315,5 +317,229 @@ describe('saveRepository external saves and desktop helpers', () => {
     expect(clubAfter.estadio.usar_sugeridos).toBe(false);
     expect(clubAfter.estadio.gramado).toEqual({ nivel: 4, desgaste: 0, padrao: 3 });
     expect(clubAfter.academia).toEqual({ xp_estrutura: 950, xp_olheiros: 560, xp_peneiras: 280 });
+  });
+
+  it('handles GoFoot 0.5.0 sided positions, missing shirt_number, pitch wear decay, injuries, dev counters, and expired contracts', () => {
+    const dir = createTempDir();
+    const savePath = path.join(dir, 'v050_career.gfsqlite');
+    createSyntheticSave(savePath);
+
+    // Enrich synthetic save with GoFoot 0.5.0 structures
+    const db = new DatabaseSync(savePath);
+    try {
+      const insertItem = db.prepare(
+        'INSERT OR REPLACE INTO save_items (section, item_key, parent, ord, hash, raw_size, codec, payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?);'
+      );
+      const put = (section: string, key: string, parent: string | null, ord: number, value: unknown) => {
+        const raw = encodeVariant(fromPlainJS(value));
+        insertItem.run(section, key, parent, ord, computeXxHash3Signed(raw), raw.length, 0, raw);
+      };
+
+      put('salary_system', '', null, 0, 'monthly');
+      put('human_team_ids', '', null, 0, ['t1', 't2']);
+
+      // Second human club with decayed pitch wear + rain games
+      put('teams', 't2', null, 1, {
+        id: 't2',
+        nome: 'Clube B',
+        country_id: 'br',
+        estado: 'RJ',
+        dinheiro: 100000,
+        reputacao: 75,
+        elo: 600,
+        coach_confidence: 80,
+        estadio: {
+          nome: 'Estádio B',
+          capacidade: 30000,
+          layout_version: 2,
+          em_obras: false,
+          usar_sugeridos: true,
+          preco_geral: 2,
+          preco_arquibancada: 10,
+          preco_cadeira: 15,
+          preco_camarote: 30,
+          geral: 1600,
+          arquibancada: 21300,
+          cadeira: 5680,
+          camarote: 1420,
+          obras: [],
+          slots: STADIUM_SLOTS.map((s, idx) => ({
+            id: s.id,
+            color: '#aeb8c2',
+            level: 3,
+            ...calculateSlotSeats(idx, 3),
+          })),
+          gramado: {
+            nivel: 4,
+            desgaste: 0.5,
+            desgaste_data: '2026-01-05', // 10 days before game_date 2026-01-15
+            chuva_jogos: 2,
+          },
+        },
+      });
+
+      // Player with sided position "LE", no shirt_number/numero, injured, expired contract, and PackedFloat64Array development counters
+      const leDict = fromPlainJS({
+        id: 'le1',
+        team_id: 't1',
+        nome: 'Lateral Base',
+        idade: 18,
+        nacionalidade: 'br',
+        posicao: 'LE',
+        lado: 'E',
+        pe: 'E',
+        OVER: 65,
+        TAL: 85,
+        ATA: 62,
+        TEC: 66,
+        DEF: 68,
+        FIS: 70,
+        MEN: 60,
+        fase: 55,
+        energia: 40,
+        lesionado: true,
+        injury_name: 'Entorse no tornozelo',
+        injury_tip: 'Descanse',
+        injury_days_remaining: 14,
+        energy_recovery_blocked_until: '2026-01-20',
+        salario: 2000,
+        valor: 300000,
+        contract_start: '2024-01-01',
+        contract_end: '2026-01-10',
+        contract_unavailable: true,
+        contract_attention: true,
+        contract_renewal_checked: true,
+        contract_market_date: '2026-01-16',
+        overall_anterior: 65,
+        OVER_delta: 0,
+      });
+      if (leDict.type === 'dict') {
+        leDict.entries.push({
+          key: { type: 'string', value: 'player_development' },
+          value: {
+            type: 'dict',
+            flags: 0,
+            sharedFlag: false,
+            entries: [
+              { key: { type: 'string', value: 'version' }, value: { type: 'int', value: 1, is64: false } },
+              {
+                key: { type: 'string', value: 'counters' },
+                value: {
+                  type: 'packed_float64',
+                  value: [0, 0, 0, 0, 0, 0, 0, 0, 0, 2026, 65, 0, 0, 0, 0],
+                },
+              },
+            ],
+          },
+        });
+      }
+      const rawLe = encodeVariant(leDict);
+      insertItem.run('teams/jogadores', 'le1', 't1', 2, computeXxHash3Signed(rawLe), rawLe.length, 0, rawLe);
+
+      // Junior without `momento` key
+      put('teams/juniores', 'j1', 't1', 0, {
+        id: 'j1',
+        team_id: 't1',
+        nome: 'Promessa Base',
+        idade: 16,
+        posicao: 'P',
+        nacionalidade: 'br',
+        pe: 'D',
+        lado: 'E',
+        talento: 85,
+        potencial: 90,
+        desenvolvimento: 50,
+        isGem: false,
+        salario: 1000,
+        valorEstimado: 500000,
+        multa_rescisoria: 2000000,
+      });
+    } finally {
+      db.close();
+    }
+
+    const entry = registerExternalSave(savePath);
+    const overview = getSaveOverview(entry.id);
+    expect(overview.salarySystem).toBe('monthly');
+    expect(overview.clubs.filter((c) => c.isHumanTeam).map((c) => c.id)).toEqual(['t1', 't2']);
+
+    // Decayed pitch wear is calculated against game_date (10 days at level 4 recovery 0.03/day)
+    const club2Before = getClubData(entry.id, 't2').club;
+    expect(club2Before.estadio.gramado.desgaste).toBeCloseTo(0.5 * Math.exp(-0.03 * 10), 5);
+
+    const readPlainItem = (section: string, key: string): Record<string, unknown> => {
+      const checkDb = new DatabaseSync(savePath, { readOnly: true });
+      try {
+        const row = checkDb
+          .prepare('SELECT codec, payload FROM save_items WHERE section = ? AND item_key = ?;')
+          .get(section, key) as { codec: number; payload: Uint8Array };
+        const raw = row.codec === 1 ? new Uint8Array(zlib.brotliDecompressSync(row.payload)) : new Uint8Array(row.payload);
+        return toPlainJS(decodeVariant(raw)) as Record<string, unknown>;
+      } finally {
+        checkDb.close();
+      }
+    };
+
+    // Zeroing wear updates desgaste_data and clears chuva_jogos
+    updateClub(entry.id, 't2', { estadio: { gramado: { desgaste: 0 } } });
+    const plainTeam = readPlainItem('teams', 't2') as {
+      estadio: { gramado: Record<string, unknown> };
+    };
+    expect(plainTeam.estadio.gramado.desgaste).toBe(0);
+    expect(plainTeam.estadio.gramado.desgaste_data).toBe('2026-01-15');
+    expect(plainTeam.estadio.gramado.chuva_jogos).toBeUndefined();
+
+    // Sided position "LE" is normalized to L + side E on read
+    const leBefore = getClubData(entry.id, 't1').players.find((p) => p.id === 'le1')!;
+    expect(leBefore.posicao).toBe('L');
+    expect(leBefore.lado).toBe('E');
+    expect(leBefore.numero).toBe(0);
+    expect(leBefore.lesionado).toBe(true);
+    expect(leBefore.contract_unavailable).toBe(true);
+
+    // Update: assign shirt_number (created), change position L->Z (deletes lado), bump OVER (syncs counters[10]),
+    // heal injury, and extend expired contract (clears contract_unavailable/attention/renewal_checked/market_date)
+    const updRes = updatePlayer(entry.id, 'le1', {
+      numero: 22,
+      posicao: 'Z',
+      lado: '',
+      OVER: 82,
+      energia: 100,
+      lesionado: false,
+      injury_days_remaining: 0,
+      fimContrato: 2029,
+      contract_end: '2029-01-10',
+    });
+    expect(updRes.ignoredFields).toEqual([]);
+
+    const rawLe = readPlainItem('teams/jogadores', 'le1');
+    expect(rawLe.shirt_number).toBe(22);
+    expect(rawLe.posicao).toBe('Z');
+    expect(rawLe.lado).toBeUndefined();
+    expect(rawLe.lesionado).toBe(false);
+    expect(rawLe.injury_days_remaining).toBe(0);
+    expect(rawLe.injury_name).toBe('');
+    expect(rawLe.energy_recovery_blocked_until).toBeUndefined();
+    expect(rawLe.contract_unavailable).toBe(false);
+    expect(rawLe.contract_attention).toBe(false);
+    expect(rawLe.contract_renewal_checked).toBe(false);
+    expect(rawLe.contract_market_date).toBeUndefined();
+    expect((rawLe.player_development as { counters: number[] }).counters[10]).toBe(82);
+
+    // Switching back from Z (no lado) to P creates lado properly
+    const flankRes = updatePlayer(entry.id, 'le1', { posicao: 'P', lado: 'D' });
+    expect(flankRes.ignoredFields).toEqual([]);
+    const leFlank = getClubData(entry.id, 't1').players.find((p) => p.id === 'le1')!;
+    expect(leFlank.posicao).toBe('P');
+    expect(leFlank.lado).toBe('D');
+
+    // Batch heal_squad restores energy and clears injuries for entire club
+    const healRes = batchUpdatePlayers(entry.id, 't1', 'heal_squad', 100);
+    expect(healRes.updatedCount).toBe(3);
+
+    // Junior momento creation works even when key was absent
+    const jrRes = updateJunior(entry.id, 'j1', { momento: 3 });
+    expect(jrRes.ignoredFields).toEqual([]);
+    expect(getClubData(entry.id, 't1').juniors.find((j) => j.id === 'j1')!.momento).toBe(3);
   });
 });
