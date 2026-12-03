@@ -18,8 +18,8 @@ Editor desktop (Electron + React + TypeScript) para arquivos de save (`.gfsqlite
 
 Baixe a versão mais recente na aba **Releases** do repositório:
 
-- **Portable (`GoFoot Save Editor X.Y.Z.exe`):** basta executar, sem instalação.
-- **Instalador (`GoFoot Save Editor Setup X.Y.Z.exe`):** instala no Windows com atalhos e associação de arquivos `.gfsqlite`.
+- **Instalador (`gofoot-save-editor-setup-X.Y.Z.exe`):** instala no Windows com atalhos e associação de arquivos `.gfsqlite`. **Atualiza sozinho:** ao abrir, o editor verifica a última release, baixa a nova versão em segundo plano e oferece *Reiniciar e atualizar* (ou instala ao fechar o editor).
+- **Portable (`gofoot-save-editor-portable-X.Y.Z.exe`):** basta executar, sem instalação. Avisa quando há versão nova e abre o download, mas a troca do executável é manual.
 
 O aplicativo é **100% autocontido** — não exige Node.js, .NET ou Visual C++ Redistributable (apenas **Windows 10/11 64-bit**).
 
@@ -60,6 +60,26 @@ npm run verify:codec
 npm run verify:codec -- caminho/para/save.gfsqlite
 ```
 
+### Versionamento e releases
+
+O versionamento é automático via [release-please](https://github.com/googleapis/release-please), a partir dos commits no padrão [Conventional Commits](https://www.conventionalcommits.org/):
+
+| Commit | Efeito na versão (enquanto `0.x`) |
+| --- | --- |
+| `fix:` | patch (`0.2.0` → `0.2.1`) |
+| `feat:` | minor (`0.2.0` → `0.3.0`) |
+| `feat!:` / `BREAKING CHANGE:` | minor (vira major a partir de `1.0.0`) |
+| `docs:`, `chore:`, `refactor:`, `test:` | não geram release |
+
+Fluxo:
+
+1. Cada push na `main` atualiza um PR **`chore(main): release X.Y.Z`** com `package.json` e `CHANGELOG.md`.
+2. O merge desse PR cria a tag `vX.Y.Z` e a release no GitHub.
+3. O workflow [`release.yml`](.github/workflows/release.yml) compila no Windows e anexa à release o instalador, o portable, `latest.yml`, `.blockmap` e `SHA256SUMS.txt`.
+4. Instalações existentes recebem a atualização via `electron-updater` (que lê o `latest.yml`).
+
+Não edite a versão do `package.json` manualmente.
+
 ## Arquitetura do Projeto
 
 ```text
@@ -78,6 +98,7 @@ src/
 ├── main/                 # Processo Principal do Electron + Preload
 │   ├── index.ts          # Janela BrowserWindow, single-instance lock, CLI/duplo clique
 │   ├── ipc.ts            # Handlers ipcMain.handle e diálogos nativos
+│   ├── updater.ts        # Auto-update (electron-updater no NSIS, aviso via GitHub API no portable)
 │   └── preload.ts        # Bridge mínima via contextBridge + webUtils.getPathForFile
 ├── server/               # Repositório SQLite/Brotli/XxHash3 e utilitários locais
 │   ├── saveRepository.ts # SQLite + Brotli + XxHash3 + backups/exports + saves externos

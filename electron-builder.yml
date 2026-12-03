@@ -28,3 +28,11 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
+  artifactName: ${name}-setup-${version}.${ext}
+portable:
+  artifactName: ${name}-portable-${version}.${ext}
+publish:
+  provider: github
+  owner: silviohmartins
+  repo: gofoot-save-editor
+  releaseType: release

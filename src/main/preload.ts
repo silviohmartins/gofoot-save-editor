@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { GofootDesktopBridge } from '../shared/ipcTypes.js';
+import type { GofootDesktopBridge, UpdateStatus } from '../shared/ipcTypes.js';
 import type { LocalSaveEntry } from '../core/types.js';
 
 const desktopBridge: GofootDesktopBridge = {
@@ -29,6 +29,16 @@ const desktopBridge: GofootDesktopBridge = {
   setDirtyState: (dirty) => {
     ipcRenderer.send('app:setDirtyState', Boolean(dirty));
   },
+  getAppVersion: () => ipcRenderer.invoke('app:getVersion'),
+  getUpdateStatus: () => ipcRenderer.invoke('update:getStatus'),
+  onUpdateStatus: (cb) => {
+    const listener = (_event: Electron.IpcRendererEvent, next: UpdateStatus) => cb(next);
+    ipcRenderer.on('update:status', listener);
+    return () => {
+      ipcRenderer.removeListener('update:status', listener);
+    };
+  },
+  applyUpdate: () => ipcRenderer.invoke('update:apply'),
 };
 
 contextBridge.exposeInMainWorld('gofootDesktop', desktopBridge);

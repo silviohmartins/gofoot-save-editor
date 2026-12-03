@@ -1,0 +1,20 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "bootstrap-sha": "33ddcd926a962c89749b03da5816b1d30b83b6f1",
+  "packages": {
+    ".": {
+      "release-type": "node",
+      "package-name": "gofoot-save-editor",
+      "include-v-in-tag": true,
+      "bump-minor-pre-major": true,
+      "bump-patch-for-minor-pre-major": false,
+      "changelog-sections": [
+        { "type": "feat", "section": "Novidades" },
+        { "type": "fix", "section": "Correções" },
+        { "type": "perf", "section": "Desempenho" },
+        { "type": "docs", "section": "Documentação", "hidden": true },
+        { "type": "chore", "section": "Manutenção", "hidden": true }
+      ]
+    }
+  }
+}

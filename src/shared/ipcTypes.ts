@@ -22,6 +22,16 @@ export interface SaveListResponse {
   saves: LocalSaveEntry[];
 }
 
+/** Update channel: NSIS installs download and apply in place; portable builds only get notified. */
+export type UpdateMode = 'installer' | 'portable';
+
+export type UpdateStatus =
+  | { state: 'idle' }
+  | { state: 'available'; mode: UpdateMode; version: string }
+  | { state: 'downloading'; mode: 'installer'; version: string; percent: number }
+  | { state: 'ready'; mode: 'installer'; version: string }
+  | { state: 'error'; message: string };
+
 export interface GofootDesktopBridge {
   listSaves(): Promise<IpcResult<SaveListResponse>>;
   openExternalDialog(): Promise<IpcResult<LocalSaveEntry | null>>;
@@ -56,6 +66,11 @@ export interface GofootDesktopBridge {
   openSavesDir(): Promise<IpcResult<void>>;
   revealFile(targetPath: string): Promise<IpcResult<void>>;
   setDirtyState(dirty: boolean): void;
+  getAppVersion(): Promise<string>;
+  getUpdateStatus(): Promise<UpdateStatus>;
+  onUpdateStatus(cb: (status: UpdateStatus) => void): () => void;
+  /** Installer: quits and installs the downloaded update. Portable: opens the download in the browser. */
+  applyUpdate(): Promise<void>;
 }
 
 declare global {

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, Menu } from 'electron';
 import { registerIpcHandlers } from './ipc.js';
 import { registerExternalSave } from '../server/saveRepository.js';
+import { applyUpdate, getUpdateStatus, initAutoUpdater } from './updater.js';
 
 let mainWindow: BrowserWindow | null = null;
 let isWindowDirty = false;
@@ -110,6 +111,25 @@ function createMainWindow(): BrowserWindow {
   return win;
 }
 
+/** Asks before restarting into the installer when the form has unsaved edits. */
+async function confirmQuitForUpdate(): Promise<boolean> {
+  if (isWindowDirty && mainWindow) {
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      type: 'warning',
+      buttons: ['Descartar alterações e atualizar', 'Cancelar'],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
+      title: 'Alterações não salvas',
+      message: 'Existem alterações não salvas no editor.',
+      detail: 'Para instalar a atualização o editor será reiniciado e as edições atuais no formulário serão perdidas.',
+    });
+    if (response !== 0) return false;
+  }
+  forceClose = true;
+  return true;
+}
+
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 
 if (!gotSingleInstanceLock) {
@@ -152,7 +172,12 @@ if (!gotSingleInstanceLock) {
       }
     );
 
+    ipcMain.handle('app:getVersion', () => app.getVersion());
+    ipcMain.handle('update:getStatus', () => getUpdateStatus());
+    ipcMain.handle('update:apply', () => applyUpdate(confirmQuitForUpdate));
+
     mainWindow = createMainWindow();
+    initAutoUpdater(() => mainWindow);
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
