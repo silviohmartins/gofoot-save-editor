@@ -228,7 +228,7 @@ export function PlayerEditDrawer({ player, currency, salarySystem, onDirtyChange
                 disabled={!isFlank}
                 value={isFlank ? form.lado : ''}
                 onChange={(e) => setField('lado', e.target.value)}
-                title={isFlank ? 'Lado em campo (Lateral / Ponta)' : 'No GoFoot 0.5.0 apenas Laterais e Pontas possuem lado'}
+                title={isFlank ? 'Lado em campo (Lateral / Ponta)' : 'No GoFoot 0.5+ apenas Laterais e Pontas possuem lado'}
                 className="flex-1 px-2.5 py-2 rounded-lg bg-pitch-night border border-slate-700/80 text-sm disabled:opacity-50"
               >
                 {!isFlank && <option value="">— (N/A)</option>}
