@@ -6,6 +6,7 @@
       "release-type": "node",
       "package-name": "gofoot-save-editor",
       "include-v-in-tag": true,
+      "include-component-in-tag": false,
       "bump-minor-pre-major": true,
       "bump-patch-for-minor-pre-major": false,
       "changelog-sections": [
