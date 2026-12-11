@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/silviohmartins/gofoot-save-editor/compare/v0.3.0...v0.4.0) (2026-12-11)
+
+
+### Novidades
+
+* update save editor for GoFoot 0.6.0 compatibility and display app version ([68b0d7b](https://github.com/silviohmartins/gofoot-save-editor/commit/68b0d7b101501293cf80a04ce0d3740f0b87c269))
+
 ## [0.3.0](https://github.com/silviohmartins/gofoot-save-editor/compare/0.2.0...v0.3.0) (2026-12-03)
 
 
