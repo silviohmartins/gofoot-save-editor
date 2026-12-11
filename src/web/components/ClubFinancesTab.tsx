@@ -13,7 +13,6 @@ import {
   STADIUM_SLOTS,
   STADIUM_LEVEL_TOTALS,
   STADIUM_MAX_PRICE_EUR,
-  STADIUM_SUGGESTED_PRICES,
   PITCH_LEVELS,
   PITCH_PATTERNS,
   ACADEMY_AREAS,
@@ -21,6 +20,7 @@ import {
   academyLevelFromXp,
   calculateInstalledSeats,
   calculateSlotSeats,
+  calculateSuggestedTicketPrices,
 } from '../../core/stadium';
 import { MoneyInput } from './MoneyInput';
 import { NumberInput } from './NumberInput';
@@ -134,8 +134,18 @@ export function ClubFinancesTab({ club, currency, onDirtyChange, onSave }: Props
       estadio: {
         ...prev.estadio,
         usar_sugeridos: enabled,
-        ...(enabled ? STADIUM_SUGGESTED_PRICES : {}),
+        ...(enabled ? calculateSuggestedTicketPrices(prev.reputacao) : {}),
       },
+    }));
+  };
+
+  const handleReputationChange = (reputation: number) => {
+    setForm((prev) => ({
+      ...prev,
+      reputacao: reputation,
+      estadio: prev.estadio.usar_sugeridos
+        ? { ...prev.estadio, ...calculateSuggestedTicketPrices(reputation) }
+        : prev.estadio,
     }));
   };
 
@@ -256,7 +266,7 @@ export function ClubFinancesTab({ club, currency, onDirtyChange, onSave }: Props
                 max={100}
                 decimals={2}
                 value={form.reputacao}
-                onChange={(n) => setForm((prev) => ({ ...prev, reputacao: n }))}
+                onChange={handleReputationChange}
                 className="w-full px-3 py-2 rounded-lg bg-pitch-night border border-slate-700/80 text-sm font-mono-num"
               />
             </label>

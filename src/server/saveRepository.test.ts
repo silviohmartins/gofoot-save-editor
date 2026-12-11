@@ -19,7 +19,7 @@ import {
   updateJunior,
   updatePlayer,
 } from './saveRepository.js';
-import { STADIUM_SLOTS, calculateSlotSeats } from '../core/stadium.js';
+import { STADIUM_SLOTS, calculateSlotSeats, calculateSuggestedTicketPrices } from '../core/stadium.js';
 
 const EXPECTED_APP_ID = 1195791190;
 const tempDirs: string[] = [];
@@ -541,5 +541,85 @@ describe('saveRepository external saves and desktop helpers', () => {
     const jrRes = updateJunior(entry.id, 'j1', { momento: 3 });
     expect(jrRes.ignoredFields).toEqual([]);
     expect(getClubData(entry.id, 't1').juniors.find((j) => j.id === 'j1')!.momento).toBe(3);
+  });
+
+  it('handles GoFoot 0.6.0 reputation-scaled suggested ticket prices and club idols sync', () => {
+    const dir = createTempDir();
+    const savePath = path.join(dir, 'v060_career.gfsqlite');
+    createSyntheticSave(savePath);
+
+    // Add GoFoot 0.6.0 club idols snapshot on team t1
+    const db = new DatabaseSync(savePath);
+    try {
+      const row = db
+        .prepare("SELECT payload FROM save_items WHERE section = 'teams' AND item_key = 't1';")
+        .get() as { payload: Uint8Array };
+      const teamPlain = toPlainJS(decodeVariant(new Uint8Array(row.payload))) as Record<string, unknown>;
+      teamPlain.idols = [
+        { id: 'st1', nome: 'Atacante Titular', posicao: 'CA', lado: '', year: 2026 },
+        { id: 'retired1', nome: 'Lenda Antiga', posicao: 'M', lado: '', year: 2020 },
+      ];
+      const raw = encodeVariant(fromPlainJS(teamPlain));
+      db.prepare(
+        "UPDATE save_items SET hash = ?, raw_size = ?, codec = 0, payload = ? WHERE section = 'teams' AND item_key = 't1';"
+      ).run(computeXxHash3Signed(raw), raw.length, raw);
+    } finally {
+      db.close();
+    }
+
+    const entry = registerExternalSave(savePath);
+
+    const readPlainItem = (section: string, key: string): Record<string, unknown> => {
+      const checkDb = new DatabaseSync(savePath, { readOnly: true });
+      try {
+        const row = checkDb
+          .prepare('SELECT codec, payload FROM save_items WHERE section = ? AND item_key = ?;')
+          .get(section, key) as { codec: number; payload: Uint8Array };
+        const raw =
+          row.codec === 1 ? new Uint8Array(zlib.brotliDecompressSync(row.payload)) : new Uint8Array(row.payload);
+        return toPlainJS(decodeVariant(raw)) as Record<string, unknown>;
+      } finally {
+        checkDb.close();
+      }
+    };
+
+    // On read, usar_sugeridos=true returns effective prices scaled by reputacao (72.5), not stale stored [2,10,15,30]
+    const initial = getClubData(entry.id, 't1').club;
+    expect(initial.estadio.usar_sugeridos).toBe(true);
+    expect({
+      preco_geral: initial.estadio.preco_geral,
+      preco_arquibancada: initial.estadio.preco_arquibancada,
+      preco_cadeira: initial.estadio.preco_cadeira,
+      preco_camarote: initial.estadio.preco_camarote,
+    }).toEqual(calculateSuggestedTicketPrices(72.5));
+
+    // Updating reputacao while usar_sugeridos=true syncs stored preco_* in the save
+    updateClub(entry.id, 't1', { reputacao: 90 });
+    const expectedAt90 = calculateSuggestedTicketPrices(90);
+    const rawAfterRep = readPlainItem('teams', 't1') as { estadio: Record<string, unknown> };
+    expect(rawAfterRep.estadio.usar_sugeridos).toBe(true);
+    expect(rawAfterRep.estadio.preco_geral).toBe(expectedAt90.preco_geral);
+    expect(rawAfterRep.estadio.preco_arquibancada).toBe(expectedAt90.preco_arquibancada);
+    expect(rawAfterRep.estadio.preco_cadeira).toBe(expectedAt90.preco_cadeira);
+    expect(rawAfterRep.estadio.preco_camarote).toBe(expectedAt90.preco_camarote);
+
+    // Custom price disables usar_sugeridos, then re-enabling writes reputation-scaled prices
+    updateClub(entry.id, 't1', { estadio: { preco_geral: 25 } });
+    expect(getClubData(entry.id, 't1').club.estadio.usar_sugeridos).toBe(false);
+    expect(getClubData(entry.id, 't1').club.estadio.preco_geral).toBe(25);
+
+    updateClub(entry.id, 't1', { estadio: { usar_sugeridos: true } });
+    const rawReenabled = readPlainItem('teams', 't1') as { estadio: Record<string, unknown> };
+    expect(rawReenabled.estadio.usar_sugeridos).toBe(true);
+    expect(rawReenabled.estadio.preco_geral).toBe(expectedAt90.preco_geral);
+    expect(rawReenabled.estadio.preco_camarote).toBe(expectedAt90.preco_camarote);
+
+    // Renaming and changing position/side of a club idol updates team.idols snapshot while preserving other idols
+    updatePlayer(entry.id, 'st1', { nome: 'Ídolo Renomeado', posicao: 'P', lado: 'E' });
+    const rawTeam = readPlainItem('teams', 't1') as { idols: Array<Record<string, unknown>> };
+    expect(rawTeam.idols).toEqual([
+      { id: 'st1', nome: 'Ídolo Renomeado', posicao: 'P', lado: 'E', year: 2026 },
+      { id: 'retired1', nome: 'Lenda Antiga', posicao: 'M', lado: '', year: 2020 },
+    ]);
   });
 });

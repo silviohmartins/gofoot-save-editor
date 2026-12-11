@@ -4,6 +4,7 @@ import type { LocalSaveEntry } from '../../core/types';
 import { formatMoney, type DisplayCurrency } from '../../core/constants';
 
 interface Props {
+  appVersion?: string;
   savesDir: string;
   saves: LocalSaveEntry[];
   currency: DisplayCurrency;
@@ -16,6 +17,7 @@ interface Props {
 }
 
 export function SavePicker({
+  appVersion,
   savesDir,
   saves,
   currency,
@@ -67,6 +69,11 @@ export function SavePicker({
                 <Shield className="w-5 h-5" />
               </div>
               <h1 className="text-2xl font-bold tracking-tight text-slate-50">GoFoot Save Editor</h1>
+              {appVersion && (
+                <span className="px-2 py-0.5 rounded-md text-xs font-mono-num font-medium bg-slate-800/90 text-slate-400 border border-slate-700/80">
+                  v{appVersion}
+                </span>
+              )}
             </div>
             <p className="text-sm text-slate-400 mt-1">
               Selecione um save local detectado automaticamente ou abra um arquivo{' '}

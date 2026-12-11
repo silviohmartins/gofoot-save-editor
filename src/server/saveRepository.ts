@@ -23,9 +23,12 @@ import {
 } from '../core/constants.js';
 import {
   STADIUM_SLOTS,
+  STADIUM_SUGGESTED_PRICES,
+  STADIUM_SUGGESTED_REFERENCE_REPUTATION,
   calculateEffectivePitchWear,
   calculateInstalledSeats,
   calculateSlotSeats,
+  calculateSuggestedTicketPrices,
   initialPitchLevel,
 } from '../core/stadium.js';
 import { BadRequestError, NotFoundError } from '../shared/errors.js';
@@ -599,6 +602,16 @@ export function getClubData(
       .map((o) => Number(o.obra_slot ?? -1))
       .filter((idx) => Number.isInteger(idx) && idx >= 0);
 
+    const usarSugeridos = Boolean(est.usar_sugeridos ?? false);
+    const effectiveTicketPrices = usarSugeridos
+      ? calculateSuggestedTicketPrices(reputacao)
+      : {
+          preco_geral: Number(est.preco_geral ?? STADIUM_SUGGESTED_PRICES.preco_geral),
+          preco_arquibancada: Number(est.preco_arquibancada ?? STADIUM_SUGGESTED_PRICES.preco_arquibancada),
+          preco_cadeira: Number(est.preco_cadeira ?? STADIUM_SUGGESTED_PRICES.preco_cadeira),
+          preco_camarote: Number(est.preco_camarote ?? STADIUM_SUGGESTED_PRICES.preco_camarote),
+        };
+
     const club: ClubDetail = {
       id: String(d.id ?? teamId),
       nome: String(d.nome ?? teamId),
@@ -634,11 +647,8 @@ export function getClubData(
         capacidade: Number(est.capacidade ?? 0),
         layout_version: Number(est.layout_version ?? 0),
         em_obras: Boolean(est.em_obras ?? false),
-        usar_sugeridos: Boolean(est.usar_sugeridos ?? false),
-        preco_geral: Number(est.preco_geral ?? 0),
-        preco_arquibancada: Number(est.preco_arquibancada ?? 0),
-        preco_cadeira: Number(est.preco_cadeira ?? 0),
-        preco_camarote: Number(est.preco_camarote ?? 0),
+        usar_sugeridos: usarSugeridos,
+        ...effectiveTicketPrices,
         geral: Number(est.geral ?? 0),
         arquibancada: Number(est.arquibancada ?? 0),
         cadeira: Number(est.cadeira ?? 0),
@@ -699,11 +709,20 @@ function setFloatKey(dict: GVariant, key: string, value: number): void {
   });
 }
 
+function writeSuggestedTicketPrices(estadio: GVariant, reputation: number): void {
+  const suggested = calculateSuggestedTicketPrices(reputation);
+  dictSet(estadio, 'preco_geral', suggested.preco_geral, { createMissing: true });
+  dictSet(estadio, 'preco_arquibancada', suggested.preco_arquibancada, { createMissing: true });
+  dictSet(estadio, 'preco_cadeira', suggested.preco_cadeira, { createMissing: true });
+  dictSet(estadio, 'preco_camarote', suggested.preco_camarote, { createMissing: true });
+}
+
 function applyStadiumPatch(
   teamVariant: GVariant,
   teamPlain: Record<string, unknown>,
   estPatch: NonNullable<ClubPatch['estadio']>,
-  gameDate: string
+  gameDate: string,
+  effectiveReputation: number
 ): string[] {
   const estadio = dictGet(teamVariant, 'estadio');
   if (!estadio || estadio.type !== 'dict') return ['estadio'];
@@ -723,6 +742,9 @@ function applyStadiumPatch(
 
   if (usar_sugeridos !== undefined) {
     dictSet(estadio, 'usar_sugeridos', usar_sugeridos, { createMissing: true });
+    if (usar_sugeridos) {
+      writeSuggestedTicketPrices(estadio, effectiveReputation);
+    }
   } else if (hasCustomPrice) {
     const curSuggested = dictGet(estadio, 'usar_sugeridos');
     if (curSuggested?.type === 'bool' && curSuggested.value) {
@@ -825,8 +847,17 @@ export function updateClub(
       financeiro: patch.financeiro,
     };
     const ignoredFields = applyPatch(v, editable);
+    const effectiveReputation =
+      patch.reputacao ?? Number(item.plain.reputacao ?? STADIUM_SUGGESTED_REFERENCE_REPUTATION);
     if (patch.estadio !== undefined) {
-      ignoredFields.push(...applyStadiumPatch(v, item.plain, patch.estadio, info.gameDate));
+      ignoredFields.push(...applyStadiumPatch(v, item.plain, patch.estadio, info.gameDate, effectiveReputation));
+    }
+    if (patch.reputacao !== undefined) {
+      const estadio = dictGet(v, 'estadio');
+      const curSuggested = estadio?.type === 'dict' ? dictGet(estadio, 'usar_sugeridos') : undefined;
+      if (estadio?.type === 'dict' && curSuggested?.type === 'bool' && curSuggested.value) {
+        writeSuggestedTicketPrices(estadio, effectiveReputation);
+      }
     }
     if (patch.academia !== undefined) {
       applyAcademyPatch(v, patch.academia);
@@ -956,6 +987,57 @@ function clearPlayerInjury(v: GVariant): void {
   dictDelete(v, 'energy_recovery_blocked_until');
 }
 
+/**
+ * Keeps the club's `idols` snapshot (`PlayerIdolService.TryHonour`: `{ id, nome, posicao, lado, year }`)
+ * synchronized when an idol's identity or position/side is edited in GoFoot 0.6.0+.
+ */
+function syncClubIdolSnapshot(
+  db: DatabaseSync,
+  playerId: string,
+  plain: Record<string, unknown>,
+  nextName: string,
+  nextPos: string,
+  nextSide: string
+): void {
+  const row = db
+    .prepare("SELECT parent FROM save_items WHERE section = 'teams/jogadores' AND item_key = ?;")
+    .get(playerId) as { parent: string | null } | undefined;
+  const teamId = row?.parent ?? (typeof plain.team_id === 'string' ? plain.team_id : null);
+  if (!teamId) return;
+
+  const teamItem = readDecodedItem(db, 'teams', teamId);
+  if (!teamItem) return;
+  const idols = dictGet(teamItem.variant, 'idols');
+  if (!idols || idols.type !== 'array') return;
+
+  let changed = false;
+  for (const entry of idols.items) {
+    if (entry.type !== 'dict') continue;
+    const idVar = dictGet(entry, 'id');
+    if (idVar?.type !== 'string' || idVar.value !== playerId) continue;
+
+    const curName = dictGet(entry, 'nome');
+    if (curName?.type !== 'string' || curName.value !== nextName) {
+      dictSet(entry, 'nome', nextName, { createMissing: true });
+      changed = true;
+    }
+    const curPos = dictGet(entry, 'posicao');
+    if (curPos?.type !== 'string' || curPos.value !== nextPos) {
+      dictSet(entry, 'posicao', nextPos, { createMissing: true });
+      changed = true;
+    }
+    const curSide = dictGet(entry, 'lado');
+    if (curSide?.type !== 'string' || curSide.value !== nextSide) {
+      dictSet(entry, 'lado', nextSide, { createMissing: true });
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    writeEncodedItem(db, 'teams', teamId, teamItem.variant);
+  }
+}
+
 export function updatePlayer(
   saveKey: string,
   playerId: string,
@@ -994,23 +1076,23 @@ export function updatePlayer(
       ignoredFields.push(...applyShirtNumber(db, v, item.plain, playerId, patch.numero));
     }
 
-    // Enforce GoFoot 0.5.0 PlayerData.EnsureSide: only L/P carry `lado`; non-flank positions delete `lado`.
+    // Enforce GoFoot 0.5+ PlayerData.EnsureSide: only L/P carry `lado`; non-flank positions delete `lado`.
+    const nextPe = patch.pe ?? String(item.plain.pe ?? 'D');
+    const resolvedSide = resolvePlayerSide(
+      nextNormPos,
+      patch.lado !== undefined
+        ? patch.lado
+        : typeof item.plain.lado === 'string'
+          ? item.plain.lado
+          : undefined,
+      nextPe
+    );
     if (patch.posicao !== undefined || patch.lado !== undefined) {
       if (patch.posicao === undefined && rawPrevPos !== nextNormPos) {
         setIfPresent(v, 'posicao', nextNormPos);
       }
       if (isFlankPosition(nextNormPos)) {
-        const nextPe = patch.pe ?? String(item.plain.pe ?? 'D');
-        const nextSide = resolvePlayerSide(
-          nextNormPos,
-          patch.lado !== undefined
-            ? patch.lado
-            : typeof item.plain.lado === 'string'
-              ? item.plain.lado
-              : undefined,
-          nextPe
-        );
-        dictSet(v, 'lado', nextSide, { createMissing: true });
+        dictSet(v, 'lado', resolvedSide, { createMissing: true });
       } else {
         dictDelete(v, 'lado');
       }
@@ -1026,7 +1108,7 @@ export function updatePlayer(
     }
 
     // Keep fimContrato and contract_end consistent when only one of them changed.
-    // Note: in GoFoot 0.4.x–0.5.x many players (e.g. academy graduates) only store contract_end without fimContrato.
+    // Note: in GoFoot 0.4.x–0.6.x many players (e.g. academy graduates) only store contract_end without fimContrato.
     if (patch.fimContrato !== undefined && patch.contract_end === undefined) {
       setContractYear(v, item.plain, patch.fimContrato);
     } else if (patch.contract_end !== undefined && patch.fimContrato === undefined) {
@@ -1048,6 +1130,16 @@ export function updatePlayer(
     if (patch.OVER !== undefined) resetOverallBaseline(v, patch.OVER);
 
     writeEncodedItem(db, 'teams/jogadores', playerId, v);
+    if (patch.nome !== undefined || patch.posicao !== undefined || patch.lado !== undefined) {
+      syncClubIdolSnapshot(
+        db,
+        playerId,
+        item.plain,
+        patch.nome ?? String(item.plain.nome ?? ''),
+        nextNormPos,
+        resolvedSide
+      );
+    }
     return { ignoredFields };
   });
 }

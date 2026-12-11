@@ -6,6 +6,7 @@ import {
   calculateEffectivePitchWear,
   calculateInstalledSeats,
   calculateSlotSeats,
+  calculateSuggestedTicketPrices,
   initialPitchLevel,
 } from './stadium.js';
 import { calculatePlayerOverall } from './constants.js';
@@ -28,6 +29,42 @@ describe('stadium catalog math (exact GoFoot parity)', () => {
       const installed = calculateInstalledSeats(new Array(STADIUM_SLOTS.length).fill(lv));
       expect(installed.capacidade).toBe(STADIUM_LEVEL_TOTALS[lv]);
     }
+  });
+
+  it('scales suggested ticket prices by club reputation (GoFoot 0.6.0 StadiumSeats parity)', () => {
+    expect(calculateSuggestedTicketPrices(65)).toEqual({
+      preco_geral: 2,
+      preco_arquibancada: 10,
+      preco_cadeira: 15,
+      preco_camarote: 30,
+    });
+    expect(calculateSuggestedTicketPrices(0)).toEqual({
+      preco_geral: 1,
+      preco_arquibancada: 1,
+      preco_cadeira: 1,
+      preco_camarote: 1,
+    });
+    expect(calculateSuggestedTicketPrices(35)).toEqual({
+      preco_geral: 1,
+      preco_arquibancada: 4,
+      preco_cadeira: 6,
+      preco_camarote: 11,
+    });
+    expect(calculateSuggestedTicketPrices(72.5)).toEqual({
+      preco_geral: 2,
+      preco_arquibancada: 12,
+      preco_cadeira: 18,
+      preco_camarote: 36,
+    });
+    expect(calculateSuggestedTicketPrices(100)).toEqual({
+      preco_geral: 4,
+      preco_arquibancada: 20,
+      preco_cadeira: 30,
+      preco_camarote: 60,
+    });
+    // Clamps out-of-range reputation values
+    expect(calculateSuggestedTicketPrices(150)).toEqual(calculateSuggestedTicketPrices(100));
+    expect(calculateSuggestedTicketPrices(-10)).toEqual(calculateSuggestedTicketPrices(0));
   });
 });
 

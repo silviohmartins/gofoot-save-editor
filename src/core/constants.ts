@@ -43,7 +43,7 @@ export function normalizePosition(pos: string | undefined): string {
   }
 }
 
-/** Only Laterais (`L`) and Pontas (`P`) carry an explicit field side (`lado`) in GoFoot 0.5.0. */
+/** Only Laterais (`L`) and Pontas (`P`) carry an explicit field side (`lado`) in GoFoot 0.5+. */
 export function isFlankPosition(pos: string | undefined): boolean {
   const base = normalizePosition(pos);
   return base === 'L' || base === 'P';

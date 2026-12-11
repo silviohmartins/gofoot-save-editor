@@ -112,4 +112,8 @@ export const api = {
   setDirtyState(dirty: boolean): void {
     window.gofootDesktop?.setDirtyState(dirty);
   },
+
+  getAppVersion(): Promise<string> {
+    return window.gofootDesktop ? window.gofootDesktop.getAppVersion() : Promise.resolve('');
+  },
 };

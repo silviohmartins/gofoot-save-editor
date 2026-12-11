@@ -36,12 +36,50 @@ export const STADIUM_LEVEL_TOTALS: readonly number[] = [1600, 5000, 15000, 30000
 export const STADIUM_MAX_LEVEL = 5;
 export const STADIUM_MAX_PRICE_EUR = 10_000;
 
+/** Reference reputation used by GoFoot 0.6+ (`StadiumSeats.ReferenceReputation`). */
+export const STADIUM_SUGGESTED_REFERENCE_REPUTATION = 65;
+
+/** Reference ticket prices (EUR) at `STADIUM_SUGGESTED_REFERENCE_REPUTATION` (`StadiumSeats.Reference`). */
 export const STADIUM_SUGGESTED_PRICES = {
   preco_geral: 2,
   preco_arquibancada: 10,
   preco_cadeira: 15,
   preco_camarote: 30,
 } as const;
+
+export interface TicketPrices {
+  preco_geral: number;
+  preco_arquibancada: number;
+  preco_cadeira: number;
+  preco_camarote: number;
+}
+
+/** Matches C# `Math.Round(double)` (banker's rounding / MidpointRounding.ToEven). */
+function roundHalfToEven(value: number): number {
+  const floor = Math.floor(value);
+  const diff = value - floor;
+  if (Math.abs(diff - 0.5) < 1e-12) {
+    return floor % 2 === 0 ? floor : floor + 1;
+  }
+  return Math.round(value);
+}
+
+/** Exact port of `StadiumSeats.SuggestedPrice(int category, double reputation)` (GoFoot 0.6.0+). */
+export function calculateSuggestedTicketPrice(referencePrice: number, reputation: number): number {
+  const rep = Number.isFinite(reputation) ? Math.min(100, Math.max(0, reputation)) : STADIUM_SUGGESTED_REFERENCE_REPUTATION;
+  const scaled = referencePrice * Math.pow(rep / STADIUM_SUGGESTED_REFERENCE_REPUTATION, 1.6);
+  return Math.max(1, roundHalfToEven(scaled));
+}
+
+/** Exact port of `StadiumSeats.Suggested(double reputation)` (GoFoot 0.6.0+). */
+export function calculateSuggestedTicketPrices(reputation: number): TicketPrices {
+  return {
+    preco_geral: calculateSuggestedTicketPrice(STADIUM_SUGGESTED_PRICES.preco_geral, reputation),
+    preco_arquibancada: calculateSuggestedTicketPrice(STADIUM_SUGGESTED_PRICES.preco_arquibancada, reputation),
+    preco_cadeira: calculateSuggestedTicketPrice(STADIUM_SUGGESTED_PRICES.preco_cadeira, reputation),
+    preco_camarote: calculateSuggestedTicketPrice(STADIUM_SUGGESTED_PRICES.preco_camarote, reputation),
+  };
+}
 
 export interface SeatBreakdown {
   geral: number;

@@ -51,6 +51,7 @@ export function App() {
   const [saves, setSaves] = useState<LocalSaveEntry[]>([]);
   const [displayCurrency, setDisplayCurrency] = useState<DisplayCurrency>('BRL');
   const [loadingSaves, setLoadingSaves] = useState(true);
+  const [appVersion, setAppVersion] = useState('');
 
   const [activeSave, setActiveSave] = useState<LocalSaveEntry | null>(null);
   const [info, setInfo] = useState<SaveInfo | null>(null);
@@ -79,6 +80,23 @@ export function App() {
   useEffect(() => {
     api.setDirtyState(clubDirty || drawerDirty);
   }, [clubDirty, drawerDirty]);
+
+  useEffect(() => {
+    let active = true;
+    void api
+      .getAppVersion()
+      .then((version) => {
+        if (!active || !version) return;
+        setAppVersion(version);
+        document.title = `GoFoot Save Editor v${version}`;
+      })
+      .catch(() => {
+        // Ignore version lookup failures outside Electron
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const notify = useCallback((kind: 'ok' | 'err', text: string, action?: ToastAction) => {
     // Each toast has its own id so an older timer never hides a newer toast (even with the same text).
@@ -296,6 +314,7 @@ export function App() {
     return (
       <>
         <SavePicker
+          appVersion={appVersion}
           savesDir={savesDir}
           saves={saves}
           currency={displayCurrency}
@@ -570,6 +589,13 @@ export function App() {
         )}
         </div>
       </main>
+
+      {appVersion && (
+        <footer className="max-w-7xl w-full mx-auto px-4 lg:px-6 py-3 border-t border-slate-800/70 flex items-center justify-between text-[11px] text-slate-500">
+          <span>GoFoot Save Editor</span>
+          <span className="font-mono-num">v{appVersion}</span>
+        </footer>
+      )}
 
       <ConfirmDialog
         open={pendingLeaveAction !== null}
