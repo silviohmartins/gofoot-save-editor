@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/silviohmartins/gofoot-save-editor/compare/v0.4.0...v0.5.0) (2026-12-13)
+
+
+### Novidades
+
+* block Online/Multiplayer saves to prevent unfair advantage ([829ef64](https://github.com/silviohmartins/gofoot-save-editor/commit/829ef644e3cbd30c7987f2a54453240c768e0b99))
+
 ## [0.4.0](https://github.com/silviohmartins/gofoot-save-editor/compare/v0.3.0...v0.4.0) (2026-12-11)
 
 
