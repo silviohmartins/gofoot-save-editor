@@ -1,4 +1,13 @@
-export type DomainErrorCode = 'VALIDATION' | 'NOT_FOUND' | 'CONFLICT' | 'SQLITE_BUSY' | 'INTERNAL';
+export type DomainErrorCode =
+  | 'VALIDATION'
+  | 'NOT_FOUND'
+  | 'CONFLICT'
+  | 'ONLINE_SAVE_BLOCKED'
+  | 'SQLITE_BUSY'
+  | 'INTERNAL';
+
+export const ONLINE_SAVE_BLOCKED_MESSAGE =
+  'Este save é de uma carreira Online/Multiplayer. Para manter o jogo justo para todos, o GoFoot Save Editor não abre nem edita saves online.';
 
 /** Transport-agnostic domain error shared across Electron IPC and the local HTTP server. */
 export class DomainError extends Error {
@@ -26,6 +35,12 @@ export class NotFoundError extends DomainError {
 export class ConflictError extends DomainError {
   constructor(message: string) {
     super('CONFLICT', message);
+  }
+}
+
+export class OnlineSaveBlockedError extends DomainError {
+  constructor(message = ONLINE_SAVE_BLOCKED_MESSAGE) {
+    super('ONLINE_SAVE_BLOCKED', message);
   }
 }
 

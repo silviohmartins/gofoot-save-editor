@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -5,13 +6,17 @@ import zlib from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { decodeVariant, encodeVariant, fromPlainJS, toPlainJS } from '../core/godotVariant.js';
-import { BadRequestError, toDomainError } from '../shared/errors.js';
-import { clearExternalRegistry, isAllowedRevealPath } from './fileRegistry.js';
+import { BadRequestError, OnlineSaveBlockedError, toDomainError } from '../shared/errors.js';
+import { clearExternalRegistry, isAllowedRevealPath, registerExternalPathInMap } from './fileRegistry.js';
 import {
+  assertOfflineSave,
   batchUpdatePlayers,
   computeXxHash3Signed,
+  createManualBackup,
+  detectOnlineSave,
   exportSaveToPath,
   getClubData,
+  getDefaultSavesDir,
   getSaveOverview,
   listLocalSaves,
   registerExternalSave,
@@ -23,6 +28,7 @@ import { STADIUM_SLOTS, calculateSlotSeats, calculateSuggestedTicketPrices } fro
 
 const EXPECTED_APP_ID = 1195791190;
 const tempDirs: string[] = [];
+const originalAppData = process.env.APPDATA;
 
 function createTempDir(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gofoot-repo-test-'));
@@ -30,7 +36,13 @@ function createTempDir(): string {
   return dir;
 }
 
-function createSyntheticSave(filePath: string): void {
+interface SyntheticSaveOptions {
+  saveId?: string;
+  includeSaveSections?: boolean;
+}
+
+function createSyntheticSave(filePath: string, options: SyntheticSaveOptions = {}): void {
+  const { saveId = 's1', includeSaveSections = true } = options;
   const db = new DatabaseSync(filePath);
   try {
     db.exec(`
@@ -58,6 +70,15 @@ function createSyntheticSave(filePath: string): void {
         created_at TEXT,
         last_played TEXT
       );
+      ${
+        includeSaveSections
+          ? `CREATE TABLE save_sections (
+        name TEXT PRIMARY KEY,
+        ord INTEGER NOT NULL,
+        kind INTEGER NOT NULL
+      );`
+          : ''
+      }
       CREATE TABLE save_items (
         section TEXT NOT NULL,
         item_key TEXT NOT NULL,
@@ -72,8 +93,14 @@ function createSyntheticSave(filePath: string): void {
     `);
 
     db.prepare(
-      `INSERT INTO save_info VALUES (1, 's1', 'Carreira Teste', 1, 'db1', 'Técnico', 'Clube Teste', 't1', 'br', '', 'Série A', 1, 1, 20, 500000, 'EUR', '2026-01-15', '2026-01-01', '2026-01-15');`
-    ).run();
+      `INSERT INTO save_info VALUES (1, ?, 'Carreira Teste', 1, 'db1', 'Técnico', 'Clube Teste', 't1', 'br', '', 'Série A', 1, 1, 20, 500000, 'EUR', '2026-01-15', '2026-01-01', '2026-01-15');`
+    ).run(saveId);
+
+    if (includeSaveSections) {
+      const insertSection = db.prepare('INSERT INTO save_sections (name, ord, kind) VALUES (?, ?, ?);');
+      insertSection.run('teams', 0, 1);
+      insertSection.run('teams/jogadores', 1, 1);
+    }
 
     const insertItem = db.prepare(
       'INSERT INTO save_items (section, item_key, parent, ord, hash, raw_size, codec, payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?);'
@@ -172,7 +199,48 @@ function createSyntheticSave(filePath: string): void {
   }
 }
 
+function injectOnlineSection(
+  filePath: string,
+  sectionName: string,
+  where: 'sections' | 'items' | 'both' = 'both'
+): void {
+  const db = new DatabaseSync(filePath);
+  try {
+    if (where === 'sections' || where === 'both') {
+      db.prepare('INSERT OR REPLACE INTO save_sections (name, ord, kind) VALUES (?, ?, ?);').run(sectionName, 99, 0);
+    }
+    if (where === 'items' || where === 'both') {
+      const raw = encodeVariant(fromPlainJS({}));
+      db.prepare(
+        'INSERT OR REPLACE INTO save_items (section, item_key, parent, ord, hash, raw_size, codec, payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?);'
+      ).run(sectionName, '', null, 0, computeXxHash3Signed(raw), raw.length, 0, raw);
+    }
+  } finally {
+    db.close();
+  }
+}
+
+function sha256File(filePath: string): string {
+  return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+}
+
+function expectOnlineBlocked(fn: () => unknown): void {
+  let caught: unknown;
+  try {
+    fn();
+  } catch (err) {
+    caught = err;
+  }
+  expect(caught).toBeInstanceOf(OnlineSaveBlockedError);
+  expect(toDomainError(caught).code).toBe('ONLINE_SAVE_BLOCKED');
+}
+
 afterEach(() => {
+  if (originalAppData === undefined) {
+    delete process.env.APPDATA;
+  } else {
+    process.env.APPDATA = originalAppData;
+  }
   clearExternalRegistry();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
@@ -621,5 +689,193 @@ describe('saveRepository external saves and desktop helpers', () => {
       { id: 'st1', nome: 'Ídolo Renomeado', posicao: 'P', lado: 'E', year: 2026 },
       { id: 'retired1', nome: 'Lenda Antiga', posicao: 'M', lado: '', year: 2020 },
     ]);
+  });
+});
+
+describe('saveRepository online/multiplayer save blocking', () => {
+  it('allows offline hotseat saves with multiple human_team_ids and human_coach_ids', () => {
+    const dir = createTempDir();
+    const savePath = path.join(dir, 'hotseat_offline.gfsqlite');
+    createSyntheticSave(savePath, { saveId: 'hotseat_1' });
+
+    const db = new DatabaseSync(savePath);
+    try {
+      const insertSection = db.prepare('INSERT OR REPLACE INTO save_sections (name, ord, kind) VALUES (?, ?, ?);');
+      const insertItem = db.prepare(
+        'INSERT OR REPLACE INTO save_items (section, item_key, parent, ord, hash, raw_size, codec, payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?);'
+      );
+      const put = (section: string, ord: number, value: unknown) => {
+        insertSection.run(section, ord, 0);
+        const raw = encodeVariant(fromPlainJS(value));
+        insertItem.run(section, '', null, 0, computeXxHash3Signed(raw), raw.length, 0, raw);
+      };
+      put('human_team_ids', 10, ['t1', 't2']);
+      put('human_coach_ids', 11, ['coach_1', 'coach_2']);
+      // Ensure LIKE 'online\_%' does not treat '_' as a wildcard matching arbitrary characters
+      put('onlinex_unrelated', 12, true);
+      expect(detectOnlineSave(db)).toBe(false);
+    } finally {
+      db.close();
+    }
+
+    const entry = registerExternalSave(savePath);
+    expect(entry.blockedReason).toBeUndefined();
+    expect(getSaveOverview(entry.id).clubs).toHaveLength(1);
+    expect(getClubData(entry.id, 't1').club.dinheiro).toBe(500000);
+    expect(updateClub(entry.id, 't1', { dinheiro: 900_000 }).backupPath).toBeTruthy();
+    const manualBackup = createManualBackup(entry.id);
+    expect(fs.existsSync(manualBackup)).toBe(true);
+    const exported = exportSaveToPath(entry.id, path.join(dir, 'hotseat_export.gfsqlite'));
+    expect(fs.existsSync(exported.savedPath)).toBe(true);
+  });
+
+  it.each([
+    { label: 'online_accounts only in save_sections', section: 'online_accounts', where: 'sections' as const },
+    { label: 'online_accounts only in save_items', section: 'online_accounts', where: 'items' as const },
+    { label: 'online_room_rules in both tables', section: 'online_room_rules', where: 'both' as const },
+    { label: 'online_auctions in save_sections', section: 'online_auctions', where: 'sections' as const },
+  ])('blocks all read/write/export/backup/register operations when $label', ({ section, where }) => {
+    const dir = createTempDir();
+    const savePath = path.join(dir, 'online_career.gfsqlite');
+    createSyntheticSave(savePath, { saveId: 'online_1' });
+
+    // Add a junior so updateJunior targets a real record
+    const setupDb = new DatabaseSync(savePath);
+    try {
+      const rawJr = encodeVariant(fromPlainJS({ id: 'j1', team_id: 't1', nome: 'Base', idade: 16, talento: 70 }));
+      setupDb
+        .prepare(
+          'INSERT INTO save_items (section, item_key, parent, ord, hash, raw_size, codec, payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?);'
+        )
+        .run('teams/juniores', 'j1', 't1', 0, computeXxHash3Signed(rawJr), rawJr.length, 0, rawJr);
+    } finally {
+      setupDb.close();
+    }
+
+    injectOnlineSection(savePath, section, where);
+
+    expectOnlineBlocked(() => registerExternalSave(savePath));
+
+    // Simulate direct IPC / already-known saveKey bypassing registerExternalSave
+    const directKey = registerExternalPathInMap(savePath);
+    const hashBefore = sha256File(savePath);
+    const backupDir = path.join(dir, '_editor_backups');
+    const exportDest = path.join(dir, 'should_not_exist.gfsqlite');
+
+    expectOnlineBlocked(() => getSaveOverview(directKey));
+    expectOnlineBlocked(() => getClubData(directKey, 't1'));
+    expectOnlineBlocked(() => updateClub(directKey, 't1', { dinheiro: 9_999_999 }));
+    expectOnlineBlocked(() => updatePlayer(directKey, 'st1', { OVER: 99 }));
+    expectOnlineBlocked(() => batchUpdatePlayers(directKey, 't1', 'boost_overall', 5));
+    expectOnlineBlocked(() => updateJunior(directKey, 'j1', { talento: 99 }));
+    expectOnlineBlocked(() => exportSaveToPath(directKey, exportDest));
+    expectOnlineBlocked(() => createManualBackup(directKey));
+
+    expect(fs.existsSync(backupDir)).toBe(false);
+    expect(fs.existsSync(exportDest)).toBe(false);
+    expect(sha256File(savePath)).toBe(hashBefore);
+  });
+
+  it('lists local and registered external online saves with blockedReason="online"', () => {
+    const appData = createTempDir();
+    process.env.APPDATA = appData;
+    const savesDir = getDefaultSavesDir();
+    fs.mkdirSync(savesDir, { recursive: true });
+
+    const localOfflinePath = path.join(savesDir, 'offline_local.gfsqlite');
+    createSyntheticSave(localOfflinePath, { saveId: 'local_off' });
+
+    const localOnlinePath = path.join(savesDir, 'online_local.gfsqlite');
+    createSyntheticSave(localOnlinePath, { saveId: 'local_on' });
+    injectOnlineSection(localOnlinePath, 'online_accounts', 'sections');
+
+    const externalDir = createTempDir();
+    const externalOnlinePath = path.join(externalDir, 'online_ext.gfsqlite');
+    createSyntheticSave(externalOnlinePath, { saveId: 'ext_on' });
+    injectOnlineSection(externalOnlinePath, 'online_room_code', 'items');
+    const externalKey = registerExternalPathInMap(externalOnlinePath);
+
+    const listed = listLocalSaves();
+    const byId = new Map(listed.saves.map((s) => [s.id, s]));
+
+    expect(byId.get('local:offline_local.gfsqlite')?.blockedReason).toBeUndefined();
+    expect(byId.get('local:online_local.gfsqlite')?.blockedReason).toBe('online');
+    expect(byId.get(externalKey)?.blockedReason).toBe('online');
+
+    expectOnlineBlocked(() => getSaveOverview('local:online_local.gfsqlite'));
+  });
+
+  it('blocks saves listed in multiplayer_saves.cfg even without online_* tables', () => {
+    const appData = createTempDir();
+    process.env.APPDATA = appData;
+    const savesDir = getDefaultSavesDir();
+    fs.mkdirSync(savesDir, { recursive: true });
+
+    const indexedOnlinePath = path.join(savesDir, 'indexed_online.gfsqlite');
+    createSyntheticSave(indexedOnlinePath, { saveId: 'mp_quoted_id' });
+
+    const indexedUnquotedPath = path.join(savesDir, 'indexed_unquoted.gfsqlite');
+    createSyntheticSave(indexedUnquotedPath, { saveId: 'mp_plain_id' });
+
+    const offlinePath = path.join(savesDir, 'normal_offline.gfsqlite');
+    createSyntheticSave(offlinePath, { saveId: 'offline_id' });
+
+    const cfgPath = path.join(path.dirname(savesDir), 'multiplayer_saves.cfg');
+    fs.writeFileSync(
+      cfgPath,
+      [
+        '; Godot ConfigFile',
+        '[other]',
+        '"offline_id"=true',
+        '',
+        '[saves]',
+        '"mp_quoted_id"=true',
+        'mp_plain_id={ "host": true }',
+      ].join('\n'),
+      'utf8'
+    );
+
+    expectOnlineBlocked(() => registerExternalSave(indexedOnlinePath));
+    expectOnlineBlocked(() => getSaveOverview('local:indexed_online.gfsqlite'));
+    expectOnlineBlocked(() => updateClub('local:indexed_online.gfsqlite', 't1', { dinheiro: 1 }));
+    expectOnlineBlocked(() => registerExternalSave(indexedUnquotedPath));
+    expectOnlineBlocked(() => getSaveOverview('local:indexed_unquoted.gfsqlite'));
+
+    // Offline save in [other] section must remain allowed
+    expect(registerExternalSave(offlinePath).blockedReason).toBeUndefined();
+    expect(getSaveOverview('local:normal_offline.gfsqlite').clubs).toHaveLength(1);
+
+    const listed = listLocalSaves();
+    const byId = new Map(listed.saves.map((s) => [s.id, s]));
+    expect(byId.get('local:indexed_online.gfsqlite')?.blockedReason).toBe('online');
+    expect(byId.get('local:indexed_unquoted.gfsqlite')?.blockedReason).toBe('online');
+    expect(byId.get('local:normal_offline.gfsqlite')?.blockedReason).toBeUndefined();
+  });
+
+  it('tolerates saves missing the save_sections table', () => {
+    const dir = createTempDir();
+    const savePath = path.join(dir, 'legacy_no_sections.gfsqlite');
+    createSyntheticSave(savePath, { saveId: 'legacy_1', includeSaveSections: false });
+
+    const db = new DatabaseSync(savePath, { readOnly: true });
+    try {
+      expect(detectOnlineSave(db)).toBe(false);
+      expect(() => assertOfflineSave(db)).not.toThrow();
+    } finally {
+      db.close();
+    }
+
+    const entry = registerExternalSave(savePath);
+    expect(getSaveOverview(entry.id).clubs).toHaveLength(1);
+
+    // Even without save_sections, an online_* entry in save_items still triggers detection
+    injectOnlineSection(savePath, 'online_accounts', 'items');
+    const db2 = new DatabaseSync(savePath, { readOnly: true });
+    try {
+      expect(detectOnlineSave(db2)).toBe(true);
+      expectOnlineBlocked(() => assertOfflineSave(db2));
+    } finally {
+      db2.close();
+    }
   });
 });

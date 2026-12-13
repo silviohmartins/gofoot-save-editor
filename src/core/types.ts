@@ -26,6 +26,7 @@ export interface LocalSaveEntry {
   sizeBytes: number;
   lastModified: string;
   info: SaveInfo;
+  blockedReason?: 'online';
 }
 
 export interface ClubSummary {

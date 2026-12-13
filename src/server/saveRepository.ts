@@ -31,7 +31,7 @@ import {
   calculateSuggestedTicketPrices,
   initialPitchLevel,
 } from '../core/stadium.js';
-import { BadRequestError, NotFoundError } from '../shared/errors.js';
+import { BadRequestError, DomainError, NotFoundError, OnlineSaveBlockedError } from '../shared/errors.js';
 import {
   allowRevealPath,
   listRegisteredExternalPaths,
@@ -146,6 +146,134 @@ export function validateSaveDb(db: DatabaseSync): void {
   }
 }
 
+function tableExists(db: DatabaseSync, tableName: string): boolean {
+  return Boolean(
+    db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1;")
+      .get(tableName)
+  );
+}
+
+/**
+ * Read-only detection of GoFoot Online/Multiplayer saves.
+ * Checks both `save_sections` (when present) and `save_items` for `online_accounts`
+ * or any `online_*` section (`online_room_rules`, `online_room_code`, `online_npc_coaches`,
+ * `online_away_by_choice`, `online_auctions`, etc.).
+ *
+ * Confirmado em save online real (2026-12-13): `online_accounts`, `online_room_rules` e
+ * `online_room_code` presentes em `save_sections` e `save_items`; `multiplayer_saves.cfg`
+ * usa o formato `[saves]` / `<save_id>=true`.
+ *
+ * `competitive_room` também aparece em saves online, mas fica de fora dos marcadores porque
+ * não há garantia de que seja exclusivo do modo online (evita falsos positivos offline).
+ */
+export function detectOnlineSave(db: DatabaseSync): boolean {
+  if (tableExists(db, 'save_sections')) {
+    const sectionHit = db
+      .prepare(
+        "SELECT 1 FROM save_sections WHERE name = 'online_accounts' OR name LIKE 'online\\_%' ESCAPE '\\' LIMIT 1;"
+      )
+      .get();
+    if (sectionHit) return true;
+  }
+
+  if (tableExists(db, 'save_items')) {
+    const itemHit = db
+      .prepare(
+        "SELECT 1 FROM save_items WHERE section = 'online_accounts' OR section LIKE 'online\\_%' ESCAPE '\\' LIMIT 1;"
+      )
+      .get();
+    if (itemHit) return true;
+  }
+
+  return false;
+}
+
+function parseConfigKey(line: string): string | null {
+  const trimmed = line.trim();
+  if (!trimmed || trimmed.startsWith(';') || trimmed.startsWith('#')) return null;
+
+  if (trimmed.startsWith('"')) {
+    let key = '';
+    let i = 1;
+    while (i < trimmed.length) {
+      const ch = trimmed[i];
+      if (ch === '\\' && i + 1 < trimmed.length) {
+        key += trimmed[i + 1];
+        i += 2;
+        continue;
+      }
+      if (ch === '"') {
+        const rest = trimmed.slice(i + 1).trimStart();
+        return rest.startsWith('=') ? key : null;
+      }
+      key += ch;
+      i++;
+    }
+    return null;
+  }
+
+  const eqIdx = trimmed.indexOf('=');
+  if (eqIdx <= 0) return null;
+  return trimmed.slice(0, eqIdx).trim();
+}
+
+function isListedInMultiplayerIndex(saveId: string): boolean {
+  const normalizedId = saveId.trim();
+  if (!normalizedId) return false;
+  try {
+    const indexPath = path.join(path.dirname(getDefaultSavesDir()), 'multiplayer_saves.cfg');
+    if (!fs.existsSync(indexPath)) return false;
+    const text = fs.readFileSync(indexPath, 'utf8').replace(/^\uFEFF/, '');
+    let inSavesSection = false;
+    for (const rawLine of text.split(/\r?\n/)) {
+      const trimmed = rawLine.trim();
+      if (!trimmed || trimmed.startsWith(';') || trimmed.startsWith('#')) continue;
+      if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+        inSavesSection = trimmed.slice(1, -1).trim() === 'saves';
+        continue;
+      }
+      if (!inSavesSection) continue;
+      const key = parseConfigKey(rawLine);
+      if (key === normalizedId) return true;
+    }
+  } catch {
+    // Missing or unreadable index must never block or throw
+  }
+  return false;
+}
+
+function readSaveId(db: DatabaseSync): string | null {
+  if (!tableExists(db, 'save_info')) return null;
+  const row = db.prepare('SELECT save_id FROM save_info WHERE singleton = 1;').get() as
+    | { save_id?: unknown }
+    | undefined;
+  if (row?.save_id == null) return null;
+  return String(row.save_id);
+}
+
+function isOnlineSave(db: DatabaseSync, saveId?: string | null): boolean {
+  if (detectOnlineSave(db)) return true;
+  const resolvedId = saveId !== undefined ? saveId : readSaveId(db);
+  return resolvedId ? isListedInMultiplayerIndex(resolvedId) : false;
+}
+
+export function assertOfflineSave(db: DatabaseSync): void {
+  if (isOnlineSave(db)) {
+    throw new OnlineSaveBlockedError();
+  }
+}
+
+export function verifyOfflineSavePath(fullPath: string): void {
+  const db = openDb(fullPath, true);
+  try {
+    validateSaveDb(db);
+    assertOfflineSave(db);
+  } finally {
+    db.close();
+  }
+}
+
 export function readSaveInfo(db: DatabaseSync): SaveInfo {
   const row = db
     .prepare(
@@ -199,6 +327,7 @@ export function listLocalSaves(): {
         try {
           validateSaveDb(db);
           const info = readSaveInfo(db);
+          const blocked = isOnlineSave(db, info.saveId);
           saves.push({
             id: `local:${fileName}`,
             fileName,
@@ -206,6 +335,7 @@ export function listLocalSaves(): {
             sizeBytes: stat.size,
             lastModified: stat.mtime.toISOString(),
             info,
+            ...(blocked ? { blockedReason: 'online' as const } : {}),
           });
         } finally {
           db.close();
@@ -225,6 +355,7 @@ export function listLocalSaves(): {
       try {
         validateSaveDb(db);
         const info = readSaveInfo(db);
+        const blocked = isOnlineSave(db, info.saveId);
         saves.push({
           id: `external:${id}`,
           fileName: path.basename(fullPath),
@@ -232,6 +363,7 @@ export function listLocalSaves(): {
           sizeBytes: stat.size,
           lastModified: stat.mtime.toISOString(),
           info,
+          ...(blocked ? { blockedReason: 'online' as const } : {}),
         });
       } finally {
         db.close();
@@ -270,12 +402,13 @@ export function registerExternalSave(rawPath: string): LocalSaveEntry {
     const db = openDb(fullPath, true);
     try {
       validateSaveDb(db);
+      assertOfflineSave(db);
       info = readSaveInfo(db);
     } finally {
       db.close();
     }
   } catch (err) {
-    if (err instanceof BadRequestError || err instanceof NotFoundError) throw err;
+    if (err instanceof DomainError) throw err;
     throw new BadRequestError('Arquivo não é um save válido do GoFoot.');
   }
 
@@ -383,6 +516,7 @@ export function ensureBackup(fullPath: string): string | null {
 
 export function createManualBackup(saveKey: string): string {
   const { fullPath } = resolveSavePath(saveKey);
+  verifyOfflineSavePath(fullPath);
   return createBackup(fullPath, 'manual_');
 }
 
@@ -395,6 +529,7 @@ export function exportSaveToPath(saveKey: string, destPath: string): { savedPath
     throw new BadRequestError('Caminho de destino inválido.');
   }
   const { fullPath } = resolveSavePath(saveKey);
+  verifyOfflineSavePath(fullPath);
   const resolvedDest = path.resolve(destPath.trim());
   const target = resolvedDest.toLowerCase().endsWith('.gfsqlite')
     ? resolvedDest
@@ -426,10 +561,12 @@ export function exportSaveToPath(saveKey: string, destPath: string): { savedPath
  */
 function writeSave<T extends object>(saveKey: string, fn: (db: DatabaseSync) => T): T & { backupPath: string | null } {
   const { fullPath } = resolveSavePath(saveKey);
+  verifyOfflineSavePath(fullPath);
   const backupPath = ensureBackup(fullPath);
   const db = openDb(fullPath, false);
   try {
     validateSaveDb(db);
+    assertOfflineSave(db);
     db.exec('BEGIN IMMEDIATE;');
     let result: T;
     try {
@@ -507,6 +644,7 @@ export function getSaveOverview(saveKey: string): {
   const db = openDb(fullPath, true);
   try {
     validateSaveDb(db);
+    assertOfflineSave(db);
     const info = readSaveInfo(db);
     const salarySystem = readSalarySystem(db);
     const humanTeamIds = readHumanTeamIds(db, info.teamId);
@@ -574,6 +712,7 @@ export function getClubData(
   const db = openDb(fullPath, true);
   try {
     validateSaveDb(db);
+    assertOfflineSave(db);
     const info = readSaveInfo(db);
     const teamItem = readDecodedItem(db, 'teams', teamId);
     if (!teamItem) throw new NotFoundError(`Clube não encontrado: ${teamId}`);

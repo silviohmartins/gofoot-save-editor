@@ -3,6 +3,7 @@ import path from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, Menu } from 'electron';
 import { registerIpcHandlers } from './ipc.js';
 import { registerExternalSave } from '../server/saveRepository.js';
+import { toDomainError } from '../shared/errors.js';
 import { applyUpdate, getUpdateStatus, initAutoUpdater } from './updater.js';
 
 let mainWindow: BrowserWindow | null = null;
@@ -146,11 +147,15 @@ if (!gotSingleInstanceLock) {
         const entry = registerExternalSave(saveArg);
         mainWindow.webContents.send('saves:externalOpened', entry);
       } catch (err) {
+        const domainErr = toDomainError(err);
+        const isOnlineBlocked = domainErr.code === 'ONLINE_SAVE_BLOCKED';
         void dialog.showMessageBox(mainWindow, {
-          type: 'error',
-          title: 'Erro ao abrir save',
-          message: 'Não foi possível abrir o arquivo .gfsqlite.',
-          detail: err instanceof Error ? err.message : String(err),
+          type: isOnlineBlocked ? 'warning' : 'error',
+          title: isOnlineBlocked ? 'Save Online bloqueado' : 'Erro ao abrir save',
+          message: isOnlineBlocked
+            ? 'Saves do modo Online/Multiplayer não podem ser abertos.'
+            : 'Não foi possível abrir o arquivo .gfsqlite.',
+          detail: domainErr.message,
         });
       }
     }

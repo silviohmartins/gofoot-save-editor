@@ -10,6 +10,7 @@ import type {
   BatchAction,
   UpdateResult,
 } from '../core/types';
+import { DomainError } from '../shared/errors';
 import type { GofootDesktopBridge, IpcResult } from '../shared/ipcTypes';
 
 function getBridge(): GofootDesktopBridge {
@@ -22,7 +23,7 @@ function getBridge(): GofootDesktopBridge {
 async function unwrapIpc<T>(promise: Promise<IpcResult<T>>): Promise<T> {
   const res = await promise;
   if (!res.ok) {
-    throw new Error(res.error.message);
+    throw new DomainError(res.error.code, res.error.message);
   }
   return res.data;
 }

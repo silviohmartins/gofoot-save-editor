@@ -23,6 +23,7 @@ import {
   updateClub,
   updateJunior,
   updatePlayer,
+  verifyOfflineSavePath,
 } from '../server/saveRepository.js';
 
 function handleIpc<Args extends unknown[], R>(
@@ -78,7 +79,8 @@ export function registerIpcHandlers(
 
   handleIpc('saves:exportAs', async (saveKey: unknown) => {
     if (typeof saveKey !== 'string') throw new BadRequestError('Identificador de save inválido.');
-    const { fileName } = resolveSavePath(saveKey);
+    const { fullPath, fileName } = resolveSavePath(saveKey);
+    verifyOfflineSavePath(fullPath);
     const win = getMainWindow();
     const options: Electron.SaveDialogOptions = {
       title: 'Exportar save editado',

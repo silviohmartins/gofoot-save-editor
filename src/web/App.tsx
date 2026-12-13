@@ -10,8 +10,10 @@ import {
   CheckCircle2,
   AlertCircle,
   FolderOpen,
+  Lock,
 } from 'lucide-react';
 import { api } from './api';
+import { DomainError, ONLINE_SAVE_BLOCKED_MESSAGE } from '../shared/errors';
 import type { DisplayCurrency } from '../core/constants';
 import type {
   LocalSaveEntry,
@@ -41,7 +43,7 @@ interface ToastAction {
 
 interface ToastState {
   id: number;
-  kind: 'ok' | 'err';
+  kind: 'ok' | 'warn' | 'err';
   text: string;
   action?: ToastAction;
 }
@@ -98,16 +100,22 @@ export function App() {
     };
   }, []);
 
-  const notify = useCallback((kind: 'ok' | 'err', text: string, action?: ToastAction) => {
+  const notify = useCallback((kind: 'ok' | 'warn' | 'err', text: string, action?: ToastAction) => {
     // Each toast has its own id so an older timer never hides a newer toast (even with the same text).
     const id = ++toastSeq.current;
     setToast({ id, kind, text, action });
-    const ttl = kind === 'err' ? 6000 : action ? 7000 : 4000;
+    const ttl = kind === 'warn' ? 8000 : kind === 'err' ? 6000 : action ? 7000 : 4000;
     window.setTimeout(() => setToast((cur) => (cur?.id === id ? null : cur)), ttl);
   }, []);
 
   const reportError = useCallback(
-    (e: unknown) => notify('err', e instanceof Error ? e.message : String(e)),
+    (e: unknown) => {
+      if (e instanceof DomainError && e.code === 'ONLINE_SAVE_BLOCKED') {
+        notify('warn', e.message);
+        return;
+      }
+      notify('err', e instanceof Error ? e.message : String(e));
+    },
     [notify]
   );
 
@@ -166,6 +174,10 @@ export function App() {
 
   const openSave = useCallback(
     async (entry: LocalSaveEntry) => {
+      if (entry.blockedReason === 'online') {
+        notify('warn', ONLINE_SAVE_BLOCKED_MESSAGE);
+        return;
+      }
       try {
         const overview = await api.getOverview(entry.id);
         setActiveSave(entry);
@@ -175,10 +187,10 @@ export function App() {
         setSelectedTeamId(overview.info.teamId || overview.clubs[0]?.id || '');
         setTab('club');
       } catch (e) {
-        notify('err', e instanceof Error ? e.message : String(e));
+        reportError(e);
       }
     },
-    [notify]
+    [notify, reportError]
   );
 
   useEffect(() => {
@@ -618,17 +630,21 @@ export function App() {
 }
 
 function Toast({ toast }: { toast: ToastState }) {
+  const toneClass =
+    toast.kind === 'ok'
+      ? 'bg-emerald-950/95 border-emerald-500/40 text-emerald-200'
+      : toast.kind === 'warn'
+        ? 'bg-amber-950/95 border-amber-500/40 text-amber-200'
+        : 'bg-rose-950/95 border-rose-500/40 text-rose-200';
   return (
     <div
-      role={toast.kind === 'err' ? 'alert' : 'status'}
-      className={`fixed bottom-5 right-5 z-50 flex items-center gap-2.5 px-4 py-3 rounded-xl border shadow-2xl text-sm font-medium ${
-        toast.kind === 'ok'
-          ? 'bg-emerald-950/95 border-emerald-500/40 text-emerald-200'
-          : 'bg-rose-950/95 border-rose-500/40 text-rose-200'
-      }`}
+      role={toast.kind === 'ok' ? 'status' : 'alert'}
+      className={`fixed bottom-5 right-5 z-50 flex items-center gap-2.5 max-w-lg px-4 py-3 rounded-xl border shadow-2xl text-sm font-medium ${toneClass}`}
     >
       {toast.kind === 'ok' ? (
         <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+      ) : toast.kind === 'warn' ? (
+        <Lock className="w-4 h-4 text-amber-400 shrink-0" />
       ) : (
         <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
       )}

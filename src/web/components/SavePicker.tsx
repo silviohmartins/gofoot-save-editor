@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { FolderOpen, RefreshCw, Shield, Calendar, Coins, HardDrive, ExternalLink } from 'lucide-react';
+import { FolderOpen, RefreshCw, Shield, Calendar, Coins, HardDrive, ExternalLink, Lock } from 'lucide-react';
 import type { LocalSaveEntry } from '../../core/types';
 import { formatMoney, type DisplayCurrency } from '../../core/constants';
+import { DomainError, ONLINE_SAVE_BLOCKED_MESSAGE } from '../../shared/errors';
 
 interface Props {
   appVersion?: string;
@@ -30,7 +31,15 @@ export function SavePicker({
 }: Props) {
   const [dragging, setDragging] = useState(false);
   const [opening, setOpening] = useState(false);
-  const [openError, setOpenError] = useState<string | null>(null);
+  const [openError, setOpenError] = useState<{ message: string; isOnlineBlocked: boolean } | null>(null);
+
+  const captureOpenError = (e: unknown) => {
+    const isOnlineBlocked = e instanceof DomainError && e.code === 'ONLINE_SAVE_BLOCKED';
+    setOpenError({
+      message: e instanceof Error ? e.message : String(e),
+      isOnlineBlocked,
+    });
+  };
 
   const handleFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -40,7 +49,7 @@ export function SavePicker({
     try {
       await onDropFile(file);
     } catch (e) {
-      setOpenError(e instanceof Error ? e.message : String(e));
+      captureOpenError(e);
     } finally {
       setOpening(false);
     }
@@ -53,7 +62,7 @@ export function SavePicker({
     try {
       await onOpenExternalDialog();
     } catch (e) {
-      setOpenError(e instanceof Error ? e.message : String(e));
+      captureOpenError(e);
     } finally {
       setOpening(false);
     }
@@ -121,47 +130,74 @@ export function SavePicker({
             </div>
           ) : (
             <div className="divide-y divide-slate-800/70">
-              {saves.map((s) => (
-                <button
-                  key={s.id}
-                  onClick={() => onSelect(s)}
-                  className="w-full text-left px-5 py-4 hover:bg-emerald-500/[0.06] transition flex items-center justify-between gap-4 cursor-pointer group"
-                >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex items-center gap-2.5">
-                      <span className="font-semibold text-slate-100 group-hover:text-emerald-300 transition truncate">
-                        {s.info.saveName}
-                      </span>
-                      <span className="text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700/70">
-                        {s.info.teamName}
-                      </span>
-                      {s.source === 'external' && (
-                        <span className="text-[11px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                          Externo
+              {saves.map((s) => {
+                const isBlocked = s.blockedReason === 'online';
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    disabled={isBlocked}
+                    title={isBlocked ? ONLINE_SAVE_BLOCKED_MESSAGE : undefined}
+                    onClick={() => {
+                      if (!isBlocked) onSelect(s);
+                    }}
+                    className={`w-full text-left px-5 py-4 transition flex items-center justify-between gap-4 ${
+                      isBlocked
+                        ? 'opacity-65 cursor-not-allowed bg-slate-900/40'
+                        : 'hover:bg-emerald-500/[0.06] cursor-pointer group'
+                    }`}
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`font-semibold transition truncate ${
+                            isBlocked ? 'text-slate-300' : 'text-slate-100 group-hover:text-emerald-300'
+                          }`}
+                        >
+                          {s.info.saveName}
                         </span>
+                        <span className="text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700/70">
+                          {s.info.teamName}
+                        </span>
+                        {s.source === 'external' && (
+                          <span className="text-[11px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                            Externo
+                          </span>
+                        )}
+                        {isBlocked && (
+                          <span className="inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0">
+                            <Lock className="w-3 h-3" aria-hidden="true" />
+                            Online — bloqueado
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
+                        <span>Técnico: <strong className="text-slate-300 font-medium">{s.info.coachName}</strong></span>
+                        <span>{s.info.divisionName} ({s.info.teamPosition}º / {s.info.totalTeams})</span>
+                        <span className="inline-flex items-center gap-1 font-mono-num text-emerald-400">
+                          <Coins className="w-3.5 h-3.5" />
+                          {formatMoney(s.info.money, currency)}
+                        </span>
+                      </div>
+                      {isBlocked && (
+                        <p className="text-[11px] text-amber-300/90 pt-0.5">
+                          {ONLINE_SAVE_BLOCKED_MESSAGE}
+                        </p>
                       )}
                     </div>
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
-                      <span>Técnico: <strong className="text-slate-300 font-medium">{s.info.coachName}</strong></span>
-                      <span>{s.info.divisionName} ({s.info.teamPosition}º / {s.info.totalTeams})</span>
-                      <span className="inline-flex items-center gap-1 font-mono-num text-emerald-400">
-                        <Coins className="w-3.5 h-3.5" />
-                        {formatMoney(s.info.money, currency)}
-                      </span>
+                    <div className="text-right shrink-0 space-y-1">
+                      <div className="inline-flex items-center gap-1.5 text-xs text-slate-300 font-mono-num">
+                        <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                        {s.info.gameDate}
+                      </div>
+                      <div className="flex items-center justify-end gap-1 text-[11px] text-slate-400 font-mono-num">
+                        <HardDrive className="w-3 h-3" />
+                        {(s.sizeBytes / (1024 * 1024)).toFixed(1)} MB
+                      </div>
                     </div>
-                  </div>
-                  <div className="text-right shrink-0 space-y-1">
-                    <div className="inline-flex items-center gap-1.5 text-xs text-slate-300 font-mono-num">
-                      <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                      {s.info.gameDate}
-                    </div>
-                    <div className="flex items-center justify-end gap-1 text-[11px] text-slate-400 font-mono-num">
-                      <HardDrive className="w-3 h-3" />
-                      {(s.sizeBytes / (1024 * 1024)).toFixed(1)} MB
-                    </div>
-                  </div>
-                </button>
-              ))}
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>
@@ -198,11 +234,20 @@ export function SavePicker({
           <span className="block text-xs text-slate-400 mt-1">
             Edição direta no arquivo original, com backup automático em _editor_backups antes da primeira alteração.
           </span>
-          {openError && (
-            <span role="alert" className="block text-xs text-rose-400 mt-2">
-              {openError}
-            </span>
-          )}
+          {openError &&
+            (openError.isOnlineBlocked ? (
+              <span
+                role="alert"
+                className="mt-3 inline-flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200 text-left"
+              >
+                <Lock className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
+                <span>{openError.message}</span>
+              </span>
+            ) : (
+              <span role="alert" className="block text-xs text-rose-400 mt-2">
+                {openError.message}
+              </span>
+            ))}
         </button>
       </div>
     </div>
