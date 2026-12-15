@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/silviohmartins/gofoot-save-editor/compare/v0.5.0...v0.6.0) (2026-12-15)
+
+
+### Novidades
+
+* add GoFoot 0.6.4 compatibility (training plans, junior pre-contracts, engine mode, and unemployed saves) ([388153d](https://github.com/silviohmartins/gofoot-save-editor/commit/388153d1f581f5997ed70d025ed716df548e8bd2))
+
 ## [0.5.0](https://github.com/silviohmartins/gofoot-save-editor/compare/v0.4.0...v0.5.0) (2026-12-13)
 
 
