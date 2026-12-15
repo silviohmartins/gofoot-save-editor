@@ -19,6 +19,7 @@ import type {
   LocalSaveEntry,
   SaveInfo,
   SalarySystem,
+  EngineMode,
   ClubSummary,
   ClubDetail,
   ClubPatch,
@@ -58,6 +59,7 @@ export function App() {
   const [activeSave, setActiveSave] = useState<LocalSaveEntry | null>(null);
   const [info, setInfo] = useState<SaveInfo | null>(null);
   const [salarySystem, setSalarySystem] = useState<SalarySystem>('weekly');
+  const [engineMode, setEngineMode] = useState<EngineMode>('realistic');
   const [clubs, setClubs] = useState<ClubSummary[]>([]);
   const [selectedTeamId, setSelectedTeamId] = useState<string>('');
   const [clubSearch, setClubSearch] = useState('');
@@ -183,6 +185,7 @@ export function App() {
         setActiveSave(entry);
         setInfo(overview.info);
         setSalarySystem(overview.salarySystem);
+        setEngineMode(overview.engineMode);
         setClubs(overview.clubs);
         setSelectedTeamId(overview.info.teamId || overview.clubs[0]?.id || '');
         setTab('club');
@@ -231,6 +234,7 @@ export function App() {
         const overview = await api.getOverview(saveKey);
         setInfo(overview.info);
         setSalarySystem(overview.salarySystem);
+        setEngineMode(overview.engineMode);
         setClubs(overview.clubs);
       } catch (e) {
         reportError(e);
@@ -285,6 +289,12 @@ export function App() {
         c.countryId.toLowerCase().includes(q)
     );
   }, [clubs, clubSearch, selectedTeamId]);
+
+  const clubNameById = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const c of clubs) map[c.id] = c.nome;
+    return map;
+  }, [clubs]);
 
   const clubReady = clubDetail !== null && clubDetail.id === selectedTeamId;
 
@@ -379,9 +389,19 @@ export function App() {
                   <span className="text-[11px] font-mono-num px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">
                     {info.gameDate}
                   </span>
+                  <span
+                    className={`text-[11px] px-1.5 py-0.5 rounded border ${
+                      engineMode === 'arcade'
+                        ? 'bg-amber-500/10 text-amber-300 border-amber-500/25'
+                        : 'bg-sky-500/10 text-sky-300 border-sky-500/25'
+                    }`}
+                    title="Motor de partida do save (GoFoot 0.6.4: Arcade ou Realista)"
+                  >
+                    {engineMode === 'arcade' ? 'Arcade' : 'Realista'}
+                  </span>
                 </div>
                 <div className="text-xs text-slate-400">
-                  {info.coachName} · {info.teamName} · {info.divisionName}
+                  {[info.coachName, info.teamName || 'Sem clube', info.divisionName].filter(Boolean).join(' · ')}
                 </div>
               </div>
             </div>
@@ -588,6 +608,7 @@ export function App() {
             {tab === 'juniors' && (
               <JuniorsTab
                 juniors={juniors}
+                clubNameById={clubNameById}
                 currency={displayCurrency}
                 onDrawerDirtyChange={setDrawerDirty}
                 onUpdateJunior={guarded(async (juniorId: string, patch: Partial<JuniorDetail>) => {

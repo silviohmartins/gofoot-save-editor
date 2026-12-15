@@ -2,6 +2,7 @@ import type {
   LocalSaveEntry,
   SaveInfo,
   SalarySystem,
+  EngineMode,
   ClubSummary,
   ClubDetail,
   ClubPatch,
@@ -54,7 +55,9 @@ export const api = {
     return getBridge().onExternalSaveOpened(cb);
   },
 
-  getOverview(saveKey: string): Promise<{ info: SaveInfo; clubs: ClubSummary[]; salarySystem: SalarySystem }> {
+  getOverview(
+    saveKey: string
+  ): Promise<{ info: SaveInfo; clubs: ClubSummary[]; salarySystem: SalarySystem; engineMode: EngineMode }> {
     return unwrapIpc(getBridge().getOverview(saveKey));
   },
 

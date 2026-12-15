@@ -17,6 +17,7 @@ import {
   exportSaveToPath,
   getClubData,
   getDefaultSavesDir,
+  getPreferredCurrency,
   getSaveOverview,
   listLocalSaves,
   registerExternalSave,
@@ -690,6 +691,143 @@ describe('saveRepository external saves and desktop helpers', () => {
       { id: 'retired1', nome: 'Lenda Antiga', posicao: 'M', lado: '', year: 2020 },
     ]);
   });
+
+  it('handles GoFoot 0.6.4 engine_arcade, player training plans, junior pre_contrato, unemployed saves, and preferences sections', () => {
+    const appData = createTempDir();
+    process.env.APPDATA = appData;
+    const savesDir = getDefaultSavesDir();
+    fs.mkdirSync(savesDir, { recursive: true });
+
+    // Preferences parser must stop at [editor] section and not leak editor currency into [options]
+    const prefsPath = path.join(path.dirname(savesDir), 'preferences.cfg');
+    fs.writeFileSync(
+      prefsPath,
+      ['[options]', 'host_carousel=true', '', '[editor]', 'currency="EUR"'].join('\n'),
+      'utf8'
+    );
+    expect(getPreferredCurrency()).toBe('BRL');
+    fs.writeFileSync(
+      prefsPath,
+      ['[options]', 'currency="EUR"', 'host_carousel=false', '', '[editor]', 'currency="BRL"'].join('\n'),
+      'utf8'
+    );
+    expect(getPreferredCurrency()).toBe('EUR');
+
+    const savePath = path.join(savesDir, 'v064_career.gfsqlite');
+    createSyntheticSave(savePath, { saveId: 'v064_1' });
+
+    const db = new DatabaseSync(savePath);
+    try {
+      const insertSection = db.prepare('INSERT OR REPLACE INTO save_sections (name, ord, kind) VALUES (?, ?, ?);');
+      const insertItem = db.prepare(
+        'INSERT OR REPLACE INTO save_items (section, item_key, parent, ord, hash, raw_size, codec, payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?);'
+      );
+      const put = (section: string, key: string, parent: string | null, ord: number, value: unknown) => {
+        const raw = encodeVariant(fromPlainJS(value));
+        insertItem.run(section, key, parent, ord, computeXxHash3Signed(raw), raw.length, 0, raw);
+      };
+
+      // Enable Arcade engine mode (GoFoot 0.6.4 EngineMode.Key)
+      insertSection.run('engine_arcade', 20, 0);
+      put('engine_arcade', '', null, 0, true);
+
+      // Junior with pre_contrato signed by another club
+      put('teams/juniores', 'jr_pre', 't1', 0, {
+        id: 'jr_pre',
+        team_id: 't1',
+        nome: 'Jovem Pré-Contrato',
+        idade: 18,
+        posicao: 'M',
+        nacionalidade: 'br',
+        pe: 'D',
+        lado: 'D',
+        talento: 88,
+        potencial: 92,
+        desenvolvimento: 75,
+        isGem: false,
+        salario: 1500,
+        valorEstimado: 800000,
+        multa_rescisoria: 3000000,
+        pre_contrato: 't_buyer',
+      });
+    } finally {
+      db.close();
+    }
+
+    const readPlainItem = (section: string, key: string): Record<string, unknown> => {
+      const checkDb = new DatabaseSync(savePath, { readOnly: true });
+      try {
+        const row = checkDb
+          .prepare('SELECT codec, payload FROM save_items WHERE section = ? AND item_key = ?;')
+          .get(section, key) as { codec: number; payload: Uint8Array };
+        const raw =
+          row.codec === 1 ? new Uint8Array(zlib.brotliDecompressSync(row.payload)) : new Uint8Array(row.payload);
+        return toPlainJS(decodeVariant(raw)) as Record<string, unknown>;
+      } finally {
+        checkDb.close();
+      }
+    };
+
+    const saveKey = 'local:v064_career.gfsqlite';
+    const overview = getSaveOverview(saveKey);
+    expect(overview.engineMode).toBe('arcade');
+
+    // Training defaults to '' when absent
+    const initialData = getClubData(saveKey, 't1');
+    expect(initialData.players.find((p) => p.id === 'st1')?.training).toBe('');
+    expect(initialData.juniors.find((j) => j.id === 'jr_pre')?.pre_contrato).toBe('t_buyer');
+
+    // Setting a valid preset writes `training`; incompatible preset is rejected
+    expect(() => updatePlayer(saveKey, 'st1', { training: 'g_wall' })).toThrow(BadRequestError);
+    expect(updatePlayer(saveKey, 'st1', { training: 'ca_killer' }).ignoredFields).toEqual([]);
+    expect(readPlainItem('teams/jogadores', 'st1').training).toBe('ca_killer');
+    expect(getClubData(saveKey, 't1').players.find((p) => p.id === 'st1')?.training).toBe('ca_killer');
+
+    // Changing position clears an incompatible preset automatically
+    updatePlayer(saveKey, 'st1', { posicao: 'M' });
+    expect(readPlainItem('teams/jogadores', 'st1').training).toBeUndefined();
+
+    // Custom outfield plan survives outfield->outfield position change, but clears on outfield->GK switch
+    updatePlayer(saveKey, 'st1', { training: 'custom:0,1' });
+    expect(readPlainItem('teams/jogadores', 'st1').training).toBe('custom:0,1');
+    updatePlayer(saveKey, 'st1', { posicao: 'P', lado: 'D' });
+    expect(readPlainItem('teams/jogadores', 'st1').training).toBe('custom:0,1');
+    updatePlayer(saveKey, 'st1', { posicao: 'G' });
+    expect(readPlainItem('teams/jogadores', 'st1').training).toBeUndefined();
+
+    // Setting training to '' removes the key (matching PlayerTrainingService.TrySet)
+    updatePlayer(saveKey, 'gk1', { training: 'g_sweeper' });
+    expect(readPlainItem('teams/jogadores', 'gk1').training).toBe('g_sweeper');
+    updatePlayer(saveKey, 'gk1', { training: '' });
+    expect(readPlainItem('teams/jogadores', 'gk1').training).toBeUndefined();
+
+    // Clearing junior pre_contrato must DELETE the key (ScoutService.HasPreContract checks HasFast)
+    expect(updateJunior(saveKey, 'jr_pre', { pre_contrato: '' }).ignoredFields).toEqual([]);
+    expect('pre_contrato' in readPlainItem('teams/juniores', 'jr_pre')).toBe(false);
+    expect(getClubData(saveKey, 't1').juniors.find((j) => j.id === 'jr_pre')?.pre_contrato).toBe('');
+
+    // Unemployed coach save (GoFoot 0.6.4): empty team_id/team_name in save_info
+    const freeCoachPath = path.join(savesDir, 'free_coach.gfsqlite');
+    createSyntheticSave(freeCoachPath, { saveId: 'free_1' });
+    const fcDb = new DatabaseSync(freeCoachPath);
+    try {
+      fcDb
+        .prepare("UPDATE save_info SET team_id = '', team_name = '', division_name = '', team_position = 0, total_teams = 0, money = 0 WHERE singleton = 1;")
+        .run();
+    } finally {
+      fcDb.close();
+    }
+    const freeOverview = getSaveOverview('local:free_coach.gfsqlite');
+    expect(freeOverview.info.teamId).toBe('');
+    expect(freeOverview.engineMode).toBe('realistic');
+    expect(freeOverview.clubs).toHaveLength(1);
+    expect(freeOverview.clubs[0].isHumanTeam).toBe(false);
+    // Editing a club when unemployed must not overwrite save_info money/team_name
+    updateClub('local:free_coach.gfsqlite', 't1', { dinheiro: 9_000_000, nome: 'Outro Nome' });
+    const freeAfter = getSaveOverview('local:free_coach.gfsqlite');
+    expect(freeAfter.info.money).toBe(0);
+    expect(freeAfter.info.teamName).toBe('');
+  });
 });
 
 describe('saveRepository online/multiplayer save blocking', () => {
@@ -817,6 +955,10 @@ describe('saveRepository online/multiplayer save blocking', () => {
     const indexedUnquotedPath = path.join(savesDir, 'indexed_unquoted.gfsqlite');
     createSyntheticSave(indexedUnquotedPath, { saveId: 'mp_plain_id' });
 
+    // Also match by filename stem (GoFoot SaveStorage marks Path.GetFileNameWithoutExtension)
+    const indexedByFileStemPath = path.join(savesDir, 'mp_file_stem.gfsqlite');
+    createSyntheticSave(indexedByFileStemPath, { saveId: 'different_internal_id' });
+
     const offlinePath = path.join(savesDir, 'normal_offline.gfsqlite');
     createSyntheticSave(offlinePath, { saveId: 'offline_id' });
 
@@ -831,6 +973,7 @@ describe('saveRepository online/multiplayer save blocking', () => {
         '[saves]',
         '"mp_quoted_id"=true',
         'mp_plain_id={ "host": true }',
+        'mp_file_stem=true',
       ].join('\n'),
       'utf8'
     );
@@ -840,6 +983,8 @@ describe('saveRepository online/multiplayer save blocking', () => {
     expectOnlineBlocked(() => updateClub('local:indexed_online.gfsqlite', 't1', { dinheiro: 1 }));
     expectOnlineBlocked(() => registerExternalSave(indexedUnquotedPath));
     expectOnlineBlocked(() => getSaveOverview('local:indexed_unquoted.gfsqlite'));
+    expectOnlineBlocked(() => registerExternalSave(indexedByFileStemPath));
+    expectOnlineBlocked(() => getSaveOverview('local:mp_file_stem.gfsqlite'));
 
     // Offline save in [other] section must remain allowed
     expect(registerExternalSave(offlinePath).blockedReason).toBeUndefined();
@@ -849,6 +994,7 @@ describe('saveRepository online/multiplayer save blocking', () => {
     const byId = new Map(listed.saves.map((s) => [s.id, s]));
     expect(byId.get('local:indexed_online.gfsqlite')?.blockedReason).toBe('online');
     expect(byId.get('local:indexed_unquoted.gfsqlite')?.blockedReason).toBe('online');
+    expect(byId.get('local:mp_file_stem.gfsqlite')?.blockedReason).toBe('online');
     expect(byId.get('local:normal_offline.gfsqlite')?.blockedReason).toBeUndefined();
   });
 

@@ -1,4 +1,14 @@
-import { POSITIONS, FEET, SIDES, INVESTMENT_STRATEGIES } from '../core/constants.js';
+import {
+  ALL_TRAINING_PRESET_IDS,
+  POSITIONS,
+  FEET,
+  SIDES,
+  INVESTMENT_STRATEGIES,
+  formatCustomTrainingPlan,
+  isCustomTrainingPlan,
+  isValidTrainingPlan,
+  parseCustomTrainingIndices,
+} from '../core/constants.js';
 import { STADIUM_MAX_LEVEL, STADIUM_MAX_PRICE_EUR, STADIUM_SLOT_IDS } from '../core/stadium.js';
 import type { BatchAction, ClubPatch, ClubStadiumSlot, JuniorDetail, PlayerDetail, PlayerTrait } from '../core/types.js';
 import { BadRequestError } from './errors.js';
@@ -116,6 +126,21 @@ const stadiumSlots: Rule = (v, path) => {
   });
 };
 
+const trainingPlan: Rule = (v, path) => {
+  if (typeof v !== 'string') fail(path, 'esperado texto');
+  const trimmed = v.trim();
+  if (trimmed === '') return '';
+  if (isCustomTrainingPlan(trimmed)) {
+    const indices = parseCustomTrainingIndices(trimmed);
+    if (!indices) fail(path, 'treino personalizado deve conter de 1 a 3 atributos únicos (0–4)');
+    return formatCustomTrainingPlan(indices);
+  }
+  if (!ALL_TRAINING_PRESET_IDS.has(trimmed)) {
+    fail(path, `plano de treino desconhecido "${trimmed}"`);
+  }
+  return trimmed;
+};
+
 const playerRules = object({
   nome: str(1, 80),
   idade: int(14, 50),
@@ -144,6 +169,7 @@ const playerRules = object({
   fimContrato: int(2000, 2100),
   contract_start: str(10, 10, DATE, DATE_HINT),
   contract_end: str(10, 10, DATE, DATE_HINT),
+  training: trainingPlan,
   caracteristicas: traits,
 });
 
@@ -162,6 +188,7 @@ const juniorRules = object({
   valorEstimado: money,
   multa_rescisoria: money,
   momento: int(-3, 3),
+  pre_contrato: str(0, 80),
   caracteristicas: traits,
 });
 
@@ -222,6 +249,11 @@ export function validatePlayerPatch(body: unknown): Partial<PlayerDetail> {
   if (patch.fimContrato !== undefined && patch.contract_end !== undefined) {
     if (yearOf(patch.contract_end) !== patch.fimContrato) {
       fail('contract_end', `o ano deve ser igual a fimContrato (${patch.fimContrato})`);
+    }
+  }
+  if (patch.posicao !== undefined && patch.training !== undefined) {
+    if (!isValidTrainingPlan(patch.posicao, patch.training)) {
+      fail('training', `plano "${patch.training}" incompatível com a posição ${patch.posicao}`);
     }
   }
   return patch;

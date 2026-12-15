@@ -93,6 +93,125 @@ export const INVESTMENT_STRATEGIES = ['Conservadora', 'Equilibrada', 'Agressiva'
 export const OUTFIELD_ATTR_KEYS = ['ATA', 'TEC', 'DEF', 'FIS', 'MEN'] as const;
 export const GOALKEEPER_ATTR_KEYS = ['REF', 'POS', 'AER', 'SAI', 'MEN'] as const;
 
+/** Exact port of `PlayerData.OutfieldAttrs` / `PlayerData.GoalkeeperAttrs` (index order 0..4 used by `custom:` training plans). */
+export const TRAINING_OUTFIELD_ATTR_ORDER = ['TEC', 'ATA', 'DEF', 'FIS', 'MEN'] as const;
+export const TRAINING_GK_ATTR_ORDER = ['REF', 'POS', 'AER', 'SAI', 'MEN'] as const;
+export const TRAINING_CUSTOM_PREFIX = 'custom:';
+export const TRAINING_MAX_CUSTOM_ATTRS = 3;
+
+export interface TrainingPreset {
+  id: string;
+  label: string;
+  /** Primary (weight 2) and optional support (weight 1) attribute indices in `PlayerData` order. */
+  indices: readonly number[];
+}
+
+/** Exact port of `PlayerTrainingService.PresetsByPosition` (GoFoot 0.6.4+). */
+export const TRAINING_PRESETS_BY_POSITION: Record<string, readonly TrainingPreset[]> = {
+  G: [
+    { id: 'g_wall', label: 'Paredão', indices: [0] },
+    { id: 'g_area', label: 'Dono da área', indices: [2, 3] },
+    { id: 'g_sweeper', label: 'Goleiro-líbero', indices: [3, 4] },
+  ],
+  Z: [
+    { id: 'z_sheriff', label: 'Xerife', indices: [2] },
+    { id: 'z_technical', label: 'Zagueiro técnico', indices: [0, 2] },
+    { id: 'z_leader', label: 'Líder da defesa', indices: [4, 2] },
+  ],
+  L: [
+    { id: 'l_attacking', label: 'Lateral ofensivo', indices: [0, 1] },
+    { id: 'l_marker', label: 'Lateral marcador', indices: [2, 3] },
+    { id: 'l_engine', label: 'Motorzinho', indices: [3] },
+  ],
+  V: [
+    { id: 'v_guard', label: 'Cão de guarda', indices: [2] },
+    { id: 'v_builder', label: 'Volante construtor', indices: [0, 4] },
+    { id: 'v_runner', label: 'Volante de chegada', indices: [3, 1] },
+  ],
+  M: [
+    { id: 'm_maestro', label: 'Maestro', indices: [0] },
+    { id: 'm_attacking', label: 'Meia-atacante', indices: [1, 0] },
+    { id: 'm_worker', label: 'Carregador de piano', indices: [3, 0] },
+  ],
+  P: [
+    { id: 'p_dribbler', label: 'Driblador', indices: [0] },
+    { id: 'p_scorer', label: 'Ponta artilheiro', indices: [1, 3] },
+    { id: 'p_sprinter', label: 'Velocista', indices: [3, 1] },
+  ],
+  CA: [
+    { id: 'ca_killer', label: 'Matador', indices: [1] },
+    { id: 'ca_technical', label: 'Atacante técnico', indices: [0, 1] },
+    { id: 'ca_pivot', label: 'Pivô', indices: [3, 0] },
+  ],
+};
+
+export const ALL_TRAINING_PRESET_IDS = new Set<string>(
+  Object.values(TRAINING_PRESETS_BY_POSITION).flatMap((list) => list.map((p) => p.id))
+);
+
+export function getTrainingAttrOrder(pos: string | undefined): readonly string[] {
+  return normalizePosition(pos) === 'G' ? TRAINING_GK_ATTR_ORDER : TRAINING_OUTFIELD_ATTR_ORDER;
+}
+
+export function getTrainingPresets(pos: string | undefined): readonly TrainingPreset[] {
+  return TRAINING_PRESETS_BY_POSITION[normalizePosition(pos)] ?? [];
+}
+
+export function isCustomTrainingPlan(plan: string | undefined): boolean {
+  return typeof plan === 'string' && plan.startsWith(TRAINING_CUSTOM_PREFIX);
+}
+
+/** Exact port of `PlayerTrainingService.Focus` custom parser. Returns sorted unique indices (1..3 values in 0..4) or null. */
+export function parseCustomTrainingIndices(plan: string | undefined): number[] | null {
+  if (!plan || !isCustomTrainingPlan(plan)) return null;
+  const body = plan.slice(TRAINING_CUSTOM_PREFIX.length);
+  const parts = body.split(',').filter((part) => part.length > 0);
+  if (parts.length < 1 || parts.length > TRAINING_MAX_CUSTOM_ATTRS) return null;
+  const seen = new Set<number>();
+  for (const part of parts) {
+    if (!/^\d+$/.test(part)) return null;
+    const idx = Number(part);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= 5 || seen.has(idx)) return null;
+    seen.add(idx);
+  }
+  return Array.from(seen).sort((a, b) => a - b);
+}
+
+/** Exact port of `PlayerTrainingService.Custom`. */
+export function formatCustomTrainingPlan(indices: readonly number[]): string {
+  const unique = Array.from(new Set(indices.filter((i) => Number.isInteger(i) && i >= 0 && i < 5)))
+    .sort((a, b) => a - b)
+    .slice(0, TRAINING_MAX_CUSTOM_ATTRS);
+  return unique.length > 0 ? `${TRAINING_CUSTOM_PREFIX}${unique.join(',')}` : '';
+}
+
+/** Exact port of `PlayerTrainingService.Focus(position, plan) != null` (with `""` meaning automatic). */
+export function isValidTrainingPlan(pos: string | undefined, plan: string): boolean {
+  if (plan === '') return true;
+  if (isCustomTrainingPlan(plan)) {
+    return parseCustomTrainingIndices(plan) !== null;
+  }
+  return getTrainingPresets(pos).some((p) => p.id === plan);
+}
+
+export function formatTrainingPresetLabel(pos: string | undefined, preset: TrainingPreset): string {
+  const attrs = getTrainingAttrOrder(pos);
+  const focus = preset.indices.map((i) => attrs[i]).join(' + ');
+  return `${preset.label} (${focus})`;
+}
+
+export function formatTrainingPlanLabel(pos: string | undefined, plan: string): string {
+  if (!plan) return 'Automático';
+  const attrs = getTrainingAttrOrder(pos);
+  if (isCustomTrainingPlan(plan)) {
+    const indices = parseCustomTrainingIndices(plan);
+    if (!indices) return 'Automático';
+    return `Personalizado (${indices.map((i) => attrs[i]).join(' + ')})`;
+  }
+  const preset = getTrainingPresets(pos).find((p) => p.id === plan);
+  return preset ? formatTrainingPresetLabel(pos, preset) : 'Automático';
+}
+
 /** Exact port of `PlayerValueService.PositionWeights` (outfield order: TEC, ATA, DEF, FIS, MEN; GK: REF, POS, AER, SAI, MEN). */
 const POSITION_OVERALL_WEIGHTS: Record<string, ReadonlyArray<readonly [string, number]>> = {
   G: [['REF', 0.2], ['POS', 0.2], ['AER', 0.2], ['SAI', 0.2], ['MEN', 0.2]],

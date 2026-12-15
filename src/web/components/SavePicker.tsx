@@ -157,7 +157,7 @@ export function SavePicker({
                           {s.info.saveName}
                         </span>
                         <span className="text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700/70">
-                          {s.info.teamName}
+                          {s.info.teamName || 'Sem clube'}
                         </span>
                         {s.source === 'external' && (
                           <span className="text-[11px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
@@ -173,11 +173,22 @@ export function SavePicker({
                       </div>
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
                         <span>Técnico: <strong className="text-slate-300 font-medium">{s.info.coachName}</strong></span>
-                        <span>{s.info.divisionName} ({s.info.teamPosition}º / {s.info.totalTeams})</span>
-                        <span className="inline-flex items-center gap-1 font-mono-num text-emerald-400">
-                          <Coins className="w-3.5 h-3.5" />
-                          {formatMoney(s.info.money, currency)}
-                        </span>
+                        {s.info.teamId ? (
+                          <>
+                            {s.info.divisionName && (
+                              <span>
+                                {s.info.divisionName}
+                                {s.info.totalTeams > 0 ? ` (${s.info.teamPosition}º / ${s.info.totalTeams})` : ''}
+                              </span>
+                            )}
+                            <span className="inline-flex items-center gap-1 font-mono-num text-emerald-400">
+                              <Coins className="w-3.5 h-3.5" />
+                              {formatMoney(s.info.money, currency)}
+                            </span>
+                          </>
+                        ) : (
+                          <span>Técnico livre no mercado</span>
+                        )}
                       </div>
                       {isBlocked && (
                         <p className="text-[11px] text-amber-300/90 pt-0.5">

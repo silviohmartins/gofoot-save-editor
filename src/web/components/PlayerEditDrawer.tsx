@@ -1,13 +1,21 @@
 import React, { useEffect, useState } from 'react';
-import { Sparkles, Calculator, Bandage } from 'lucide-react';
+import { Sparkles, Calculator, Bandage, Dumbbell } from 'lucide-react';
 import type { PlayerDetail, SalarySystem } from '../../core/types';
 import {
   POSITIONS,
   FEET,
   SIDES,
+  TRAINING_MAX_CUSTOM_ATTRS,
   calculatePlayerOverall,
+  formatCustomTrainingPlan,
   formatSidedPosition,
+  formatTrainingPresetLabel,
+  getTrainingAttrOrder,
+  getTrainingPresets,
+  isCustomTrainingPlan,
   isFlankPosition,
+  isValidTrainingPlan,
+  parseCustomTrainingIndices,
   resolvePlayerSide,
   type DisplayCurrency,
 } from '../../core/constants';
@@ -104,11 +112,13 @@ export function PlayerEditDrawer({ player, currency, salarySystem, onDirtyChange
       const wasGk = prev.posicao === 'G';
       const nowGk = nextPos === 'G';
       const nextSide = isFlankPosition(nextPos) ? resolvePlayerSide(nextPos, prev.lado, prev.pe) : '';
-      if (wasGk === nowGk) return { ...prev, posicao: nextPos, lado: nextSide };
+      const nextTraining =
+        wasGk !== nowGk || !isValidTrainingPlan(nextPos, prev.training) ? '' : prev.training;
+      if (wasGk === nowGk) return { ...prev, posicao: nextPos, lado: nextSide, training: nextTraining };
       const base = prev.OVER;
       return nowGk
-        ? { ...prev, posicao: nextPos, lado: nextSide, REF: base, POS: base, AER: base, SAI: base }
-        : { ...prev, posicao: nextPos, lado: nextSide, ATA: base, TEC: base, DEF: base, FIS: base };
+        ? { ...prev, posicao: nextPos, lado: nextSide, training: nextTraining, REF: base, POS: base, AER: base, SAI: base }
+        : { ...prev, posicao: nextPos, lado: nextSide, training: nextTraining, ATA: base, TEC: base, DEF: base, FIS: base };
     });
   };
 
@@ -166,6 +176,35 @@ export function PlayerEditDrawer({ player, currency, salarySystem, onDirtyChange
   };
 
   const isFlank = isFlankPosition(form.posicao);
+  const trainingPresets = getTrainingPresets(form.posicao);
+  const trainingAttrOrder = getTrainingAttrOrder(form.posicao);
+  const customTraining = isCustomTrainingPlan(form.training);
+  const customIndices = parseCustomTrainingIndices(form.training) ?? [];
+  const trainingSelectValue = customTraining
+    ? '__custom__'
+    : trainingPresets.some((p) => p.id === form.training)
+      ? form.training
+      : '';
+
+  const handleTrainingModeChange = (mode: string) => {
+    if (mode === '__custom__') {
+      const next = customIndices.length > 0 ? customIndices : [0];
+      setField('training', formatCustomTrainingPlan(next));
+      return;
+    }
+    setField('training', mode);
+  };
+
+  const toggleCustomTrainingAttr = (idx: number) => {
+    const exists = customIndices.includes(idx);
+    if (exists) {
+      if (customIndices.length <= 1) return; // Keep at least 1 focused attribute while in custom mode
+      setField('training', formatCustomTrainingPlan(customIndices.filter((i) => i !== idx)));
+      return;
+    }
+    if (customIndices.length >= TRAINING_MAX_CUSTOM_ATTRS) return;
+    setField('training', formatCustomTrainingPlan([...customIndices, idx]));
+  };
 
   return (
     <Drawer
@@ -341,6 +380,60 @@ export function PlayerEditDrawer({ player, currency, salarySystem, onDirtyChange
             </div>
           )}
         </div>
+      </div>
+
+      {/* Individual Training (GoFoot 0.6.4+) */}
+      <div className="space-y-3 pt-4 border-t border-slate-800/80">
+        <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400">
+          <Dumbbell className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+          Treinamento Individual
+        </div>
+        <label className="block">
+          <span className="block text-xs text-slate-400 mb-1">Plano de foco</span>
+          <select
+            value={trainingSelectValue}
+            onChange={(e) => handleTrainingModeChange(e.target.value)}
+            className={inputClass}
+          >
+            <option value="">Automático (padrão da posição)</option>
+            {trainingPresets.map((preset) => (
+              <option key={preset.id} value={preset.id}>
+                {formatTrainingPresetLabel(form.posicao, preset)}
+              </option>
+            ))}
+            <option value="__custom__">Personalizado (1–3 atributos)</option>
+          </select>
+        </label>
+        {customTraining && (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[11px] text-slate-400">
+              <span>Atributos em foco ({customIndices.length}/{TRAINING_MAX_CUSTOM_ATTRS})</span>
+              <span className="text-slate-500">Selecione de 1 a 3</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {trainingAttrOrder.map((attr, idx) => {
+                const selected = customIndices.includes(idx);
+                const disabled = !selected && customIndices.length >= TRAINING_MAX_CUSTOM_ATTRS;
+                return (
+                  <button
+                    key={attr}
+                    type="button"
+                    aria-pressed={selected}
+                    disabled={disabled}
+                    onClick={() => toggleCustomTrainingAttr(idx)}
+                    className={`px-2.5 py-1 rounded-md text-xs font-mono-num font-medium border transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                      selected
+                        ? 'bg-emerald-600/25 text-emerald-200 border-emerald-500/50'
+                        : 'bg-pitch-night text-slate-400 border-slate-700/80 hover:text-slate-200'
+                    }`}
+                  >
+                    {attr}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Contract & Value */}

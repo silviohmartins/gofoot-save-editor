@@ -3,6 +3,7 @@ import type {
   ClubDetail,
   ClubPatch,
   ClubSummary,
+  EngineMode,
   JuniorDetail,
   LocalSaveEntry,
   PlayerDetail,
@@ -39,7 +40,9 @@ export interface GofootDesktopBridge {
   getPathForFile(file: File): string;
   consumePendingOpen(): Promise<IpcResult<LocalSaveEntry | null>>;
   onExternalSaveOpened(cb: (entry: LocalSaveEntry) => void): () => void;
-  getOverview(saveKey: string): Promise<IpcResult<{ info: SaveInfo; clubs: ClubSummary[]; salarySystem: SalarySystem }>>;
+  getOverview(
+    saveKey: string
+  ): Promise<IpcResult<{ info: SaveInfo; clubs: ClubSummary[]; salarySystem: SalarySystem; engineMode: EngineMode }>>;
   exportSaveAs(saveKey: string): Promise<IpcResult<{ savedPath: string } | null>>;
   createBackup(saveKey: string): Promise<IpcResult<{ ok: boolean; backupPath: string }>>;
   getClub(

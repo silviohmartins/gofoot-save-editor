@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   calculatePlayerOverall,
+  formatCustomTrainingPlan,
   formatMoney,
   formatSidedPosition,
+  formatTrainingPlanLabel,
+  getTrainingPresets,
   isFlankPosition,
+  isValidTrainingPlan,
   normalizePosition,
+  parseCustomTrainingIndices,
   resolvePlayerSide,
   toDisplayMoney,
   toEuroMoney,
@@ -65,5 +70,37 @@ describe('GoFoot 0.5.0 position and side helpers (PlayerData parity)', () => {
     const attrs = { TEC: 70, ATA: 60, DEF: 80, FIS: 75, MEN: 70 };
     expect(calculatePlayerOverall('LE', attrs)).toBe(calculatePlayerOverall('L', attrs));
     expect(calculatePlayerOverall('PD', attrs)).toBe(calculatePlayerOverall('P', attrs));
+  });
+});
+
+describe('GoFoot 0.6.4 training plan helpers (PlayerTrainingService parity)', () => {
+  it('exposes 3 presets per position and validates position compatibility', () => {
+    for (const pos of ['G', 'Z', 'L', 'V', 'M', 'P', 'CA']) {
+      expect(getTrainingPresets(pos)).toHaveLength(3);
+    }
+    expect(isValidTrainingPlan('M', '')).toBe(true);
+    expect(isValidTrainingPlan('M', 'm_maestro')).toBe(true);
+    expect(isValidTrainingPlan('CA', 'm_maestro')).toBe(false);
+    expect(isValidTrainingPlan('LE', 'l_attacking')).toBe(true);
+    expect(isValidTrainingPlan('G', 'g_wall')).toBe(true);
+    expect(isValidTrainingPlan('G', 'ca_killer')).toBe(false);
+  });
+
+  it('parses, formats and validates custom training plans (1..3 unique indices 0..4)', () => {
+    expect(parseCustomTrainingIndices('custom:4,0,2')).toEqual([0, 2, 4]);
+    expect(parseCustomTrainingIndices('custom:1')).toEqual([1]);
+    expect(parseCustomTrainingIndices('custom:')).toBeNull();
+    expect(parseCustomTrainingIndices('custom:0,0')).toBeNull();
+    expect(parseCustomTrainingIndices('custom:0,1,2,3')).toBeNull();
+    expect(parseCustomTrainingIndices('custom:5')).toBeNull();
+    expect(parseCustomTrainingIndices('custom:-1')).toBeNull();
+
+    expect(formatCustomTrainingPlan([3, 1, 3])).toBe('custom:1,3');
+    expect(formatCustomTrainingPlan([])).toBe('');
+
+    expect(formatTrainingPlanLabel('M', '')).toBe('Automático');
+    expect(formatTrainingPlanLabel('M', 'm_attacking')).toBe('Meia-atacante (ATA + TEC)');
+    expect(formatTrainingPlanLabel('G', 'custom:0,3')).toBe('Personalizado (REF + SAI)');
+    expect(formatTrainingPlanLabel('CA', 'custom:0,1')).toBe('Personalizado (TEC + ATA)');
   });
 });

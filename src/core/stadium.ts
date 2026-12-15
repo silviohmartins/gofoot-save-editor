@@ -215,7 +215,7 @@ export const ACADEMY_AREAS: ReadonlyArray<{
   hint: string;
 }> = [
   { key: 'xp_estrutura', label: 'Estrutura', hint: 'Velocidade de evolução na base (até +35%)' },
-  { key: 'xp_olheiros', label: 'Olheiros', hint: 'Qualidade e alcance dos relatórios' },
+  { key: 'xp_olheiros', label: 'Olheiros', hint: 'Qualidade, alcance dos relatórios e limite de pré-contratos' },
   { key: 'xp_peneiras', label: 'Peneiras', hint: 'Chance de rolagem extra de talento (até 100%)' },
 ];
 

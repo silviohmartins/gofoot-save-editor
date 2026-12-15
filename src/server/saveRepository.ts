@@ -18,6 +18,7 @@ import {
   GOALKEEPER_ATTR_KEYS,
   OUTFIELD_ATTR_KEYS,
   isFlankPosition,
+  isValidTrainingPlan,
   normalizePosition,
   resolvePlayerSide,
 } from '../core/constants.js';
@@ -43,6 +44,7 @@ import { replaceYear, yearOf } from '../core/dates.js';
 import type {
   SaveInfo,
   SalarySystem,
+  EngineMode,
   LocalSaveEntry,
   ClubSummary,
   ClubDetail,
@@ -96,7 +98,7 @@ export function getPreferredCurrency(): 'BRL' | 'EUR' {
     const prefsPath = path.join(path.dirname(getDefaultSavesDir()), 'preferences.cfg');
     if (!fs.existsSync(prefsPath)) return 'BRL';
     const text = fs.readFileSync(prefsPath, 'utf8');
-    const match = text.match(/\[options\][\s\S]*?^currency="([^"]+)"/m);
+    const match = text.match(/\[options\][^\[]*?^currency="([^"]+)"/m);
     if (match && match[1].toUpperCase() === 'EUR') return 'EUR';
     if (match && match[1].toUpperCase() === 'BRL') return 'BRL';
   } catch {
@@ -252,14 +254,23 @@ function readSaveId(db: DatabaseSync): string | null {
   return String(row.save_id);
 }
 
-function isOnlineSave(db: DatabaseSync, saveId?: string | null): boolean {
-  if (detectOnlineSave(db)) return true;
-  const resolvedId = saveId !== undefined ? saveId : readSaveId(db);
-  return resolvedId ? isListedInMultiplayerIndex(resolvedId) : false;
+function fileIdFromPath(fullPath?: string): string | null {
+  if (!fullPath) return null;
+  const stem = path.basename(fullPath, '.gfsqlite').trim();
+  return stem || null;
 }
 
-export function assertOfflineSave(db: DatabaseSync): void {
-  if (isOnlineSave(db)) {
+function isOnlineSave(db: DatabaseSync, saveId?: string | null, fullPath?: string): boolean {
+  if (detectOnlineSave(db)) return true;
+  const resolvedId = saveId !== undefined ? saveId : readSaveId(db);
+  if (resolvedId && isListedInMultiplayerIndex(resolvedId)) return true;
+  const fileId = fileIdFromPath(fullPath);
+  if (fileId && fileId !== resolvedId && isListedInMultiplayerIndex(fileId)) return true;
+  return false;
+}
+
+export function assertOfflineSave(db: DatabaseSync, fullPath?: string): void {
+  if (isOnlineSave(db, undefined, fullPath)) {
     throw new OnlineSaveBlockedError();
   }
 }
@@ -268,7 +279,7 @@ export function verifyOfflineSavePath(fullPath: string): void {
   const db = openDb(fullPath, true);
   try {
     validateSaveDb(db);
-    assertOfflineSave(db);
+    assertOfflineSave(db, fullPath);
   } finally {
     db.close();
   }
@@ -327,7 +338,7 @@ export function listLocalSaves(): {
         try {
           validateSaveDb(db);
           const info = readSaveInfo(db);
-          const blocked = isOnlineSave(db, info.saveId);
+          const blocked = isOnlineSave(db, info.saveId, fullPath);
           saves.push({
             id: `local:${fileName}`,
             fileName,
@@ -355,7 +366,7 @@ export function listLocalSaves(): {
       try {
         validateSaveDb(db);
         const info = readSaveInfo(db);
-        const blocked = isOnlineSave(db, info.saveId);
+        const blocked = isOnlineSave(db, info.saveId, fullPath);
         saves.push({
           id: `external:${id}`,
           fileName: path.basename(fullPath),
@@ -402,7 +413,7 @@ export function registerExternalSave(rawPath: string): LocalSaveEntry {
     const db = openDb(fullPath, true);
     try {
       validateSaveDb(db);
-      assertOfflineSave(db);
+      assertOfflineSave(db, fullPath);
       info = readSaveInfo(db);
     } finally {
       db.close();
@@ -566,7 +577,7 @@ function writeSave<T extends object>(saveKey: string, fn: (db: DatabaseSync) => 
   const db = openDb(fullPath, false);
   try {
     validateSaveDb(db);
-    assertOfflineSave(db);
+    assertOfflineSave(db, fullPath);
     db.exec('BEGIN IMMEDIATE;');
     let result: T;
     try {
@@ -623,6 +634,10 @@ function readSalarySystem(db: DatabaseSync): SalarySystem {
   return 'weekly';
 }
 
+function readEngineMode(db: DatabaseSync): EngineMode {
+  return readSectionValue(db, 'engine_arcade') === true ? 'arcade' : 'realistic';
+}
+
 function readHumanTeamIds(db: DatabaseSync, primaryTeamId: string): Set<string> {
   const ids = new Set<string>();
   if (primaryTeamId) ids.add(primaryTeamId);
@@ -639,14 +654,16 @@ export function getSaveOverview(saveKey: string): {
   info: SaveInfo;
   clubs: ClubSummary[];
   salarySystem: SalarySystem;
+  engineMode: EngineMode;
 } {
   const { fullPath } = resolveSavePath(saveKey);
   const db = openDb(fullPath, true);
   try {
     validateSaveDb(db);
-    assertOfflineSave(db);
+    assertOfflineSave(db, fullPath);
     const info = readSaveInfo(db);
     const salarySystem = readSalarySystem(db);
+    const engineMode = readEngineMode(db);
     const humanTeamIds = readHumanTeamIds(db, info.teamId);
 
     const playerCounts = new Map<string, number>();
@@ -698,7 +715,7 @@ export function getSaveOverview(saveKey: string): {
       return a.nome.localeCompare(b.nome, 'pt-BR');
     });
 
-    return { info, clubs, salarySystem };
+    return { info, clubs, salarySystem, engineMode };
   } finally {
     db.close();
   }
@@ -712,7 +729,7 @@ export function getClubData(
   const db = openDb(fullPath, true);
   try {
     validateSaveDb(db);
-    assertOfflineSave(db);
+    assertOfflineSave(db, fullPath);
     const info = readSaveInfo(db);
     const teamItem = readDecodedItem(db, 'teams', teamId);
     if (!teamItem) throw new NotFoundError(`Clube não encontrado: ${teamId}`);
@@ -1004,8 +1021,8 @@ export function updateClub(
     logIgnored('Clube', teamId, ignoredFields);
 
     writeEncodedItem(db, 'teams', teamId, v);
-    // Sync save_info card when editing the human club
-    if (teamId === info.teamId) {
+    // Sync save_info card when editing the human club (empty teamId when coach has no club in 0.6.4+)
+    if (info.teamId && teamId === info.teamId) {
       if (patch.dinheiro !== undefined && !ignoredFields.includes('dinheiro')) {
         db.prepare('UPDATE save_info SET money = ? WHERE singleton = 1;').run(Math.round(patch.dinheiro));
       }
@@ -1017,13 +1034,14 @@ export function updateClub(
   });
 }
 
-/** `numero`, `lado`, `lesionado` and `injury_days_remaining` are handled explicitly in `updatePlayer`. */
+/** `numero`, `lado`, `lesionado`, `injury_days_remaining` and `training` are handled explicitly in `updatePlayer`. */
 const PLAYER_FIELDS: Array<keyof PlayerDetail> = [
   'nome', 'idade', 'nacionalidade', 'posicao', 'pe',
   'OVER', 'TAL', 'ATA', 'TEC', 'DEF', 'FIS', 'MEN', 'REF', 'POS', 'AER', 'SAI', 'fase', 'energia',
   'salario', 'valor', 'fimContrato', 'contract_start', 'contract_end', 'caracteristicas',
 ];
 
+/** `pre_contrato` is handled explicitly in `updateJunior` (empty string must delete the key). */
 const JUNIOR_FIELDS: Array<keyof JuniorDetail> = [
   'nome', 'idade', 'posicao', 'nacionalidade', 'pe', 'lado',
   'talento', 'potencial', 'desenvolvimento', 'isGem',
@@ -1237,6 +1255,22 @@ export function updatePlayer(
       }
     }
 
+    // GoFoot 0.6.4 PlayerTrainingService: validate explicit training plan or clear stale plan on position change.
+    if (patch.training !== undefined) {
+      if (patch.training === '') {
+        dictDelete(v, 'training');
+      } else {
+        if (!isValidTrainingPlan(nextNormPos, patch.training)) {
+          throw new BadRequestError(`Plano de treino "${patch.training}" incompatível com a posição ${nextNormPos}.`);
+        }
+        dictSet(v, 'training', patch.training, { createMissing: true });
+      }
+    } else if (patch.posicao !== undefined && typeof item.plain.training === 'string' && item.plain.training) {
+      if (prevIsGk !== nextIsGk || !isValidTrainingPlan(nextNormPos, item.plain.training)) {
+        dictDelete(v, 'training');
+      }
+    }
+
     if (patch.lesionado === false || patch.injury_days_remaining === 0) {
       clearPlayerInjury(v);
     } else if (patch.injury_days_remaining !== undefined && patch.injury_days_remaining > 0) {
@@ -1354,6 +1388,14 @@ export function updateJunior(
 
     const v = item.variant;
     const ignoredFields = applyPatch(v, pick(patch, JUNIOR_FIELDS));
+    // GoFoot 0.6.4 ScoutService.HasPreContract checks HasFast("pre_contrato"), so clearing must delete the key.
+    if (patch.pre_contrato !== undefined) {
+      if (patch.pre_contrato === '') {
+        dictDelete(v, 'pre_contrato');
+      } else {
+        dictSet(v, 'pre_contrato', patch.pre_contrato, { createMissing: true });
+      }
+    }
     logIgnored('Júnior', juniorId, ignoredFields);
 
     writeEncodedItem(db, 'teams/juniores', juniorId, v);
@@ -1423,6 +1465,7 @@ function mapPlayer(p: Record<string, unknown>, itemKey: string, teamId: string, 
     contract_start: String(p.contract_start ?? ''),
     contract_end: contractEnd,
     contract_unavailable: Boolean(p.contract_unavailable ?? false),
+    training: typeof p.training === 'string' ? p.training : '',
     caracteristicas: mapTraits(p.caracteristicas),
   };
 }
@@ -1445,6 +1488,7 @@ function mapJunior(j: Record<string, unknown>, itemKey: string, teamId: string):
     valorEstimado: Number(j.valorEstimado ?? 0),
     multa_rescisoria: Number(j.multa_rescisoria ?? 0),
     momento: Number(j.momento ?? 0),
+    pre_contrato: typeof j.pre_contrato === 'string' ? j.pre_contrato : '',
     caracteristicas: mapTraits(j.caracteristicas),
   };
 }

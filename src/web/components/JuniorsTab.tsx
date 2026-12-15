@@ -7,12 +7,13 @@ import { posBadgeClass } from '../ui';
 
 interface Props {
   juniors: JuniorDetail[];
+  clubNameById: Record<string, string>;
   currency: DisplayCurrency;
   onDrawerDirtyChange?: (dirty: boolean) => void;
   onUpdateJunior: (juniorId: string, patch: Partial<JuniorDetail>) => Promise<void>;
 }
 
-export function JuniorsTab({ juniors, currency, onDrawerDirtyChange, onUpdateJunior }: Props) {
+export function JuniorsTab({ juniors, clubNameById, currency, onDrawerDirtyChange, onUpdateJunior }: Props) {
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<JuniorDetail | null>(null);
 
@@ -78,17 +79,27 @@ export function JuniorsTab({ juniors, currency, onDrawerDirtyChange, onUpdateJun
                   </span>
                 </td>
                 <td className="py-2.5 px-3">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setEditing(j);
-                    }}
-                    aria-label={`Editar ${j.nome}`}
-                    className="block text-left font-medium text-slate-100 group-hover:text-emerald-300 transition cursor-pointer rounded-sm"
-                  >
-                    {j.nome}
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setEditing(j);
+                      }}
+                      aria-label={`Editar ${j.nome}`}
+                      className="block text-left font-medium text-slate-100 group-hover:text-emerald-300 transition cursor-pointer rounded-sm"
+                    >
+                      {j.nome}
+                    </button>
+                    {j.pre_contrato && (
+                      <span
+                        title={`Pré-contrato assinado com ${clubNameById[j.pre_contrato] ?? j.pre_contrato}`}
+                        className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-sky-500/15 text-sky-300 border border-sky-500/30"
+                      >
+                        Pré-contrato
+                      </span>
+                    )}
+                  </div>
                   <div className="text-[11px] text-slate-400">
                     Pé {j.pe} · Lado {j.lado} · {j.nacionalidade.toUpperCase()}
                   </div>
@@ -134,6 +145,7 @@ export function JuniorsTab({ juniors, currency, onDrawerDirtyChange, onUpdateJun
 
       <JuniorEditDrawer
         junior={editing}
+        clubNameById={clubNameById}
         currency={currency}
         onDirtyChange={onDrawerDirtyChange}
         onClose={() => setEditing(null)}

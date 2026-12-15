@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Sparkles, Star } from 'lucide-react';
+import { FileSignature, Sparkles, Star } from 'lucide-react';
 import type { JuniorDetail } from '../../core/types';
 import { POSITIONS, FEET, SIDES, type DisplayCurrency } from '../../core/constants';
 import { MoneyInput } from './MoneyInput';
@@ -11,6 +11,7 @@ import { inputClass } from '../ui';
 
 interface Props {
   junior: JuniorDetail | null;
+  clubNameById: Record<string, string>;
   currency: DisplayCurrency;
   onDirtyChange?: (dirty: boolean) => void;
   onClose: () => void;
@@ -29,7 +30,7 @@ const MONEY_FIELDS = [
   ['multa_rescisoria', 'Multa'],
 ] as const;
 
-export function JuniorEditDrawer({ junior, currency, onDirtyChange, onClose, onSave }: Props) {
+export function JuniorEditDrawer({ junior, clubNameById, currency, onDirtyChange, onClose, onSave }: Props) {
   const [form, setForm] = useState<JuniorDetail | null>(junior);
   const [saving, setSaving] = useState(false);
 
@@ -121,6 +122,25 @@ export function JuniorEditDrawer({ junior, currency, onDirtyChange, onClose, onS
           </select>
         </label>
       </div>
+
+      {/* Pre-Contract (GoFoot 0.6.4+) */}
+      {form.pre_contrato && (
+        <div className="flex items-center justify-between gap-2 text-xs text-sky-200 bg-sky-500/10 border border-sky-500/25 rounded-lg px-3 py-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <FileSignature className="w-4 h-4 text-sky-400 shrink-0" aria-hidden="true" />
+            <span className="truncate">
+              Pré-contrato com <strong>{clubNameById[form.pre_contrato] ?? form.pre_contrato}</strong>
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setField('pre_contrato', '')}
+            className="px-2.5 py-1 rounded bg-sky-500/20 hover:bg-sky-500/30 text-sky-100 font-medium cursor-pointer shrink-0"
+          >
+            Cancelar
+          </button>
+        </div>
+      )}
 
       {/* Potential & Gem */}
       <div className="space-y-3 pt-4 border-t border-slate-800/80">

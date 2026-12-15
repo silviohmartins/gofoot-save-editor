@@ -26,6 +26,12 @@ describe('validatePlayerPatch', () => {
       lesionado: false,
       injury_days_remaining: 0,
     });
+    expect(validatePlayerPatch({ training: '' })).toEqual({ training: '' });
+    expect(validatePlayerPatch({ posicao: 'M', training: 'm_maestro' })).toEqual({
+      posicao: 'M',
+      training: 'm_maestro',
+    });
+    expect(validatePlayerPatch({ training: 'custom:4,0,2' })).toEqual({ training: 'custom:0,2,4' });
   });
 
   it.each([
@@ -40,6 +46,11 @@ describe('validatePlayerPatch', () => {
     ['trait level', { caracteristicas: [{ id: 'Fin', nivel: 7 }] }],
     ['duplicated trait', { caracteristicas: [{ id: 'Fin', nivel: 1 }, { id: 'Fin', nivel: 2 }] }],
     ['inconsistent contract year', { fimContrato: 2030, contract_end: '2031-01-01' }],
+    ['unknown training preset', { training: 'unknown_preset' }],
+    ['custom training with too many attrs', { training: 'custom:0,1,2,3' }],
+    ['custom training with duplicate attr', { training: 'custom:1,1' }],
+    ['custom training with out-of-range attr', { training: 'custom:5' }],
+    ['training preset incompatible with position', { posicao: 'G', training: 'ca_killer' }],
     ['non-object body', [1, 2]],
   ])('rejects %s', (_name, body) => {
     expect(() => validatePlayerPatch(body)).toThrow(ValidationError);
@@ -47,14 +58,18 @@ describe('validatePlayerPatch', () => {
 });
 
 describe('validateJuniorPatch', () => {
-  it('accepts gem flag, potential, and valid academy ranges', () => {
-    expect(validateJuniorPatch({ isGem: true, idade: 16, talento: 90, potencial: 99, momento: 3 })).toEqual({
+  it('accepts gem flag, potential, pre_contrato, and valid academy ranges', () => {
+    expect(
+      validateJuniorPatch({ isGem: true, idade: 16, talento: 90, potencial: 99, momento: 3, pre_contrato: '' })
+    ).toEqual({
       isGem: true,
       idade: 16,
       talento: 90,
       potencial: 99,
       momento: 3,
+      pre_contrato: '',
     });
+    expect(validateJuniorPatch({ pre_contrato: 'team_buyer' })).toEqual({ pre_contrato: 'team_buyer' });
   });
 
   it.each([

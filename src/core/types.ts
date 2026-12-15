@@ -130,6 +130,8 @@ export type ClubPatch = Partial<Omit<ClubDetail, 'financeiro' | 'estadio' | 'aca
 
 export type SalarySystem = 'weekly' | 'monthly';
 
+export type EngineMode = 'arcade' | 'realistic';
+
 export type BatchAction = 'heal_form' | 'heal_squad' | 'boost_overall' | 'extend_contracts';
 
 export interface UpdateResult {
@@ -176,6 +178,7 @@ export interface PlayerDetail {
   contract_start: string;
   contract_end: string;
   contract_unavailable: boolean;
+  training: string;
   caracteristicas: PlayerTrait[];
 }
 
@@ -196,5 +199,6 @@ export interface JuniorDetail {
   valorEstimado: number;
   multa_rescisoria: number;
   momento: number;
+  pre_contrato: string;
   caracteristicas: PlayerTrait[];
 }
